@@ -10,6 +10,8 @@ struct MarginVoiceApp: App {
   @State private var sync: SyncCenter
   @Environment(\.scenePhase) private var scenePhase
   private let container: ModelContainer
+  /// The library store could not be opened.
+  private let openError: String?
 
   init() {
     let store = BookStore()
@@ -27,36 +29,59 @@ struct MarginVoiceApp: App {
         // the app has an iCloud container (for sync through iCloud Drive), which would otherwise
         // switch SwiftData to CloudKit: the library stays a local store
         configurations: ModelConfiguration(cloudKitDatabase: .none))
+      openError = nil
     } catch {
-      // never fall back to an empty store: that would hide every comment
-      fatalError("Could not open the library: \(error)")
+      // Never an empty store in its place: that would hide every comment, and tidying up against it would
+      // remove the books' folders. The app says what happened instead of ending at every launch.
+      openError = error.localizedDescription
+      // swiftlint:disable:next force_try
+      container = try! ModelContainer(
+        for: Schema(versionedSchema: DraftTalkCurrentSchema.self),
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
     }
-    store.removeLeftovers(context: container.mainContext)
-    BookStore.removeTemporaryFiles()
     let sync = SyncCenter()
-    sync.attach(context: container.mainContext, store: store, session: session)
+    if openError == nil {
+      store.removeLeftovers(context: container.mainContext)
+      store.recoverRecordings(context: container.mainContext)
+      BookStore.removeTemporaryFiles()
+      sync.attach(context: container.mainContext, store: store, session: session)
+    }
     _sync = State(initialValue: sync)
   }
 
   var body: some Scene {
     WindowGroup {
-      RootView()
-        .environment(store)
-        .environment(settings)
-        .environment(session)
-        .environment(conversions)
-        .environment(sync)
-        // leaving the app hands this device's comments over; coming back fetches the others'
-        .onChange(of: scenePhase) { _, phase in if phase != .inactive { sync.syncSoon() } }
-        .preferredColorScheme(settings.colorTheme.colorScheme)
-        .foregroundStyle(Theme.textPrimary)
-        .tint(Theme.accent)
-        .onChange(of: settings.colorTheme) { ThemeStore.shared.apply(settings) }
-        .followsSystemContrast()
-        // the home screen icon follows the settings (alternate app icons)
-        .task(id: settings.appIconName) { await AppIconSwitcher.apply(settings.appIconName) }
-        .onChange(of: settings.bookFont) { ThemeStore.shared.apply(settings) }
+      if let openError {
+        LibraryUnavailableView(message: openError)
+      } else {
+        root
+      }
     }
     .modelContainer(container)
+  }
+
+  private var root: some View {
+    RootView()
+      .environment(store)
+      .environment(settings)
+      .environment(session)
+      .environment(conversions)
+      .environment(sync)
+      // leaving the app hands this device's comments over; coming back fetches the others'
+      .onChange(of: scenePhase) { _, phase in
+        switch phase {
+        case .background: sync.syncLeavingApp()
+        case .active: sync.syncSoon()
+        default: break
+        }
+      }
+      .preferredColorScheme(settings.colorTheme.colorScheme)
+      .foregroundStyle(Theme.textPrimary)
+      .tint(Theme.accent)
+      .onChange(of: settings.colorTheme) { ThemeStore.shared.apply(settings) }
+      .followsSystemContrast()
+      // the home screen icon follows the settings (alternate app icons)
+      .task(id: settings.appIconName) { await AppIconSwitcher.apply(settings.appIconName) }
+      .onChange(of: settings.bookFont) { ThemeStore.shared.apply(settings) }
   }
 }

@@ -201,8 +201,11 @@ struct ExportView: View {
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     let dest = store.folderURL(book).appendingPathComponent("source.pdf")
     do {
-      try? FileManager.default.removeItem(at: dest)
-      try FileManager.default.copyItem(at: url, to: dest)
+      // copied next to it first: a copy that fails leaves the PDF the book had
+      let incoming = dest.deletingLastPathComponent().appendingPathComponent("source.pdf.incoming")
+      try? FileManager.default.removeItem(at: incoming)
+      try FileManager.default.copyItem(at: url, to: incoming)
+      _ = try FileManager.default.replaceItemAt(dest, withItemAt: incoming)
       sourcePDF = dest
     } catch {
       self.error = error.localizedDescription

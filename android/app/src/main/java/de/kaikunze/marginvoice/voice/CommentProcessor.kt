@@ -79,7 +79,9 @@ class CommentProcessor(
                 val raw = engines.transcribe(audio, language, vocabulary)
                 // deleted while it was being transcribed
                 if (!library.exists(comment)) return
-                val stripped = VoiceCommand.strippingTrailingCommand(raw, VoiceCommand.Language.entries.toSet())
+                val languages = VoiceCommand.Language.entries.toSet()
+                // the commands that started and ended the comment are not part of it
+                val stripped = VoiceCommand.strippingLeadingCommand(VoiceCommand.strippingTrailingCommand(raw, languages), languages)
                 // "weakness: …" sorts the comment into the review draft; the tag word leaves the transcript
                 val (tag, text) = ReviewTag.extract(stripped)
                 comment.transcript = text

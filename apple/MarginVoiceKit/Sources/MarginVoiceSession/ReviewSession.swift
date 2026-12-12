@@ -99,6 +99,8 @@ public final class ReviewSession {
     }
   }
   /// The book finished. Return the next book to open and play, or nil.
+  /// Another app interrupted the audio and has not given it back.
+  @ObservationIgnored private var interrupted = false
   @ObservationIgnored public var onBookFinished: (@MainActor () async -> (any ReviewBook)?)?
 
   public var isRecording: Bool {
@@ -138,9 +140,15 @@ public final class ReviewSession {
   @ObservationIgnored private var recordingURL: URL?
   @ObservationIgnored private var recordingAnchor = 0.0
   @ObservationIgnored private var recordingTask: Task<Void, Never>?
+  @ObservationIgnored private var recordingGeneration = 0
   /// Microphone time the recording began: the end of "stop" heard after it is not the comment.
   @ObservationIgnored private var recordingMicStart = Double.infinity
   @ObservationIgnored private var heardSpeechWhileRecording = false
+  /// Where the first word the recognizer heard in the running comment starts (microphone time):
+  /// a comment ended by "bookmark" is kept only when something was said before it.
+  @ObservationIgnored private var firstWordWhileRecording: Double?
+  /// Where the command that is being acted on started (microphone time).
+  @ObservationIgnored private var commandMicStart: Double?
   /// Microphone time anything was last heard, by the energy detector or the recognizer.
   @ObservationIgnored private var lastSpeechEvidence = 0.0
   @ObservationIgnored private var otherAudioAtRecordingStart = false
@@ -365,13 +373,18 @@ public final class ReviewSession {
     clock.removeAll()
     lastSpeechEvidence = 0
     lastMicProgress = (0, now())
-    if recordingURL != nil { recordingMicStart = 0 }
+    if recordingURL != nil {
+      recordingMicStart = 0
+      // what was said before the restart is on the old timeline: it counts as said
+      if firstWordWhileRecording != nil { firstWordWhileRecording = -.infinity }
+    }
     trace.record(.microphoneRestarted, at: now())
   }
 
   /// Brings the microphone back when it failed to start or stopped delivering audio.
   private func watchMicrophone(_ snap: MicrophoneSnapshot) {
-    guard book != nil, plan.capture || needs.voiceCommands && !needs.listeningPaused, pump == nil else { return }
+    // Restarting it would activate the audio session again and stop the app that interrupted the book.
+    guard book != nil, plan.capture || needs.voiceCommands && !needs.listeningPaused, pump == nil, !interrupted else { return }
     let t = now()
     if case .unavailable = listenState {
       // a failed start (another app held the microphone) is tried again now and then
@@ -382,7 +395,10 @@ public final class ReviewSession {
       forceRebuild()
       return
     }
-    guard plan.capture else { return }
+    // letting go of the microphone can fail (the system refuses a session change in the
+    // background); the plan in force then still has one, but nobody wants it back
+    let n = needs
+    guard plan.capture, n.recording || n.voiceCommands && !n.listeningPaused else { return }
     if snap.micTime != lastMicProgress.mic { lastMicProgress = (snap.micTime, t) }
     let stalled = snap.isRunning && t - lastMicProgress.at > 3
     guard !snap.isRunning || stalled, t - lastRepair > 5 else { return }
@@ -405,6 +421,7 @@ public final class ReviewSession {
     switch event {
     case .playingChanged(let playing):
       pausedSince = playing ? nil : now()
+      if playing { interrupted = false }
       if playing {
         if !hasPlayed {
           hasPlayed = true
@@ -420,16 +437,23 @@ public final class ReviewSession {
     case .finished:
       Task { await bookFinished() }
     case .interruptionBegan:
+      // another app has the audio now: its end, or the book playing again, gives the microphone back
+      interrupted = true
       // a phone call while recording: keep what was said
       guard isRecording else { return }
       note("Audio interrupted: comment saved", accepted: true)
       dispatch(.commentAbandoned(save: true))
     case .interruptionEnded:
+      interrupted = false
       guard book != nil, plan.capture || needs.voiceCommands && !needs.listeningPaused else { return }
       forceRebuild()
     case .mediaServicesReset:
       guard book != nil else { return }
       forceRebuild()
+    case .failed(let why):
+      note("Playback failed: \(why)", accepted: false)
+      errorMessage = "The book could not be played: \(why)"
+
     }
   }
 
@@ -437,11 +461,14 @@ public final class ReviewSession {
     switch event {
     case .hypothesis(let h):
       let mic = capture.snapshot().micTime
-      trace.record(.hypothesis(h, mic: mic), at: now())
+      trace.record(.hypothesis(h.forTrace, mic: mic), at: now())
       if let end = h.words.map(\.end).max() {
         lastSpeechEvidence = max(lastSpeechEvidence, end)
         // the recognizer hears speech the energy detector can miss (a quiet headset microphone)
         if isRecording, end > recordingMicStart { heardSpeechWhileRecording = true }
+      }
+      if isRecording, let start = h.words.map(\.start).filter({ $0 >= recordingMicStart }).min() {
+        firstWordWhileRecording = min(firstWordWhileRecording ?? start, start)
       }
       handle(detector.hypothesis(h, now: mic, context: detectorContext()))
     case .speech(let active, let micTime):
@@ -460,6 +487,11 @@ public final class ReviewSession {
       trace.record(.route(route, reason: reason.rawValue), at: now())
       if reason != .other { note("Audio device \(reason == .deviceArrived ? "connected" : "disconnected")", accepted: true) }
       schedule(coordinator.routeChanged(route, reason: reason, now: now()))
+    case .recordingFailed(let why):
+      // ended now, with what was recorded (endRecording tells the user how much), not when "continue" is said
+      guard isRecording else { return }
+      note("Recording failed: \(why)", accepted: false)
+      dispatch(.commentAbandoned(save: true))
     case .failed(let why):
       note("Microphone failed: \(why)", accepted: false)
       lastRepair = now() - 10
@@ -503,9 +535,9 @@ public final class ReviewSession {
       case .fire(let c):
         // the other app's speech may be what was heard, and starting the book would cut it off
         if otherAudio.isPlaying, !player.isPlaying {
-          if isRecording, c.command == .resume || c.command == .cancel {
+          if isRecording, CommandDetector.Context.recordingCommands.contains(c.command) {
             note("“\(c.text)” ends the comment; another app is playing, so the book stays paused", accepted: true)
-            dispatch(.commentAbandoned(save: c.command == .resume))
+            dispatch(.commentAbandoned(save: c.command != .cancel))
           } else {
             note("Ignored “\(c.text)” (another app is playing)", accepted: false)
           }
@@ -513,7 +545,10 @@ public final class ReviewSession {
         }
         let bookTime = bookTime(atMic: c.start)
         note("“\(c.text)” → \(c.command.rawValue) at \(Self.clockText(bookTime))", accepted: true)
-        dispatch(.command(c.command), time: c.command == .stop || c.command == .mark ? bookTime : nil)
+        commandMicStart = c.start
+        defer { commandMicStart = nil }
+        let anchored: Set<VoiceCommand> = [.stop, .comment, .mark]
+        dispatch(.command(c.command), time: anchored.contains(c.command) ? bookTime : nil)
       }
     }
   }
@@ -548,6 +583,7 @@ public final class ReviewSession {
     touch()
     machine.settings.reactionOffset = settings.reactionOffset
     machine.settings.resumeRewind = settings.resumeRewind
+    machine.settings.stopStartsComment = settings.stopStartsComment
     // the on-screen button is not a headset: two quick taps are two taps
     machine.settings.remoteDebounce = debounced ? ReviewMachine.Settings().remoteDebounce : 0
     let effects = machine.handle(event, time: time ?? player.liveTime, rate: player.rate, now: now())
@@ -583,6 +619,14 @@ public final class ReviewSession {
       recordingAnchor = anchor
       beginRecording()
     case .finishRecording(let save): endRecording(save: save)
+    case .finishRecordingIfSpoken:
+      // words that began clearly before the command are the comment
+      // By button there is no spoken command to tell from the comment, and with voice commands off no
+      // recognizer gives words at all: then what the microphone heard decides.
+      let spoken = firstWordWhileRecording.map { first in commandMicStart.map { first < $0 - 0.2 } ?? true }
+        ?? (commandMicStart == nil && heardSpeechWhileRecording)
+      if !spoken { note("Nothing said before the command: no comment", accepted: true) }
+      endRecording(save: spoken)
     case .addBookmark(let t):
       guard let book else { break }
       saved(book.addBookmark(at: t), "bookmark")
@@ -607,6 +651,9 @@ public final class ReviewSession {
     case .announce(let s):
       let german = settings.commandLanguage == .german
       player.announce(german ? "Tempo \(s)" : "Speed \(s)", language: german ? "de-DE" : "en-US")
+    case .announceHelp:
+      let language = settings.commandLanguage
+      player.announce(VoiceCommand.help(language, stopStartsComment: settings.stopStartsComment), language: language == .german ? "de-DE" : "en-US")
     }
   }
 
@@ -616,13 +663,20 @@ public final class ReviewSession {
     guard let book else { return }
     recordingStarted = now()
     heardSpeechWhileRecording = false
+    firstWordWhileRecording = nil
     otherAudioAtRecordingStart = otherAudio.isPlaying
+    // a comment started by button while listening was paused still ends with "continue"
+    isListeningPaused = false
     // commands spoken before the comment are not its end
     detector.forget(before: capture.snapshot().micTime)
     _ = detectorContext()
     recordingTask?.cancel()
+    recordingGeneration += 1
+    let generation = recordingGeneration
     recordingTask = Task { [weak self] in
-      defer { self?.recordingTask = nil }
+      // a cancelled older task ends after the newer one was stored: it must not clear that one, or idle()
+      // returns before the recording has started
+      defer { if self?.recordingGeneration == generation { self?.recordingTask = nil } }
       guard let self else { return }
       if self.permission == .undetermined {
         self.permission = await self.capture.requestMicrophonePermission() ? .granted : .denied
@@ -631,7 +685,7 @@ public final class ReviewSession {
       await self.pump?.value
       // "continue" or "cancel" while the microphone was starting: nothing to record
       guard self.isRecording, self.recordingURL == nil, self.book === book, !Task.isCancelled else { return }
-      guard self.plan.capture, let url = book.newRecordingURL() else {
+      guard self.plan.capture, let url = book.newRecordingURL(at: self.recordingAnchor) else {
         self.errorMessage = "Recording needs microphone access."
         self.dispatch(.commentAbandoned(save: false))
         return
@@ -751,7 +805,10 @@ public final class ReviewSession {
     guard let book, !isRecording else { return }
     saved(book.savePosition(player.duration), "position")
     note("Finished “\(book.title)”", accepted: true)
-    guard let next = await onBookFinished?() else {
+    let next = await onBookFinished?()
+    // another book opened, the book closed, or played again while "Up next" was spoken: that stands
+    guard self.book === book, !player.isPlaying else { return }
+    guard let next else {
       // nothing more to hear: nothing to say either
       pauseListening("the book ended")
       return

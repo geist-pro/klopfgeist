@@ -82,7 +82,7 @@ class SessionBookTests {
     @Test fun aCommentIsStoredWithItsRecordingAndHandedToTheProcessor() = runTest {
         val book = book()
         val sb = open(book)
-        val file = sb.newRecordingFile()!!
+        val file = sb.newRecordingFile(60.0)!!
         assertEquals(t.store.commentsDir(book), file.parentFile)
         assertTrue(file.name.startsWith("comment-") && file.name.endsWith(".m4a"))
         file.writeText("audio")
@@ -110,10 +110,51 @@ class SessionBookTests {
 
     @Test fun aDiscardedRecordingIsDeleted() = runTest {
         val sb = open(book())
-        val file = sb.newRecordingFile()!!
+        val file = sb.newRecordingFile(60.0)!!
         file.writeText("audio")
         sb.discardRecording(file)
         assertFalse(file.exists())
+    }
+
+    /**
+     * The app was killed while recording: the comment had no entry and its .m4a was never finished. At the next
+     * launch the journal the recorder kept becomes the recording, and the comment sits where it was spoken.
+     */
+    @Test fun aRecordingTheAppDidNotSaveBecomesACommentAtTheNextLaunch() = runTest {
+        val book = book()
+        val sb = open(book)
+        val file = sb.newRecordingFile(42.0)!!
+        file.writeText("unfinished")
+        val recorder = CommentRecorder()
+        CommentRecorder.writeJournalHeader(CommentRecorder.journalFile(file), 16_000)
+        CommentRecorder.journalFile(file).appendBytes(ByteArray(16_000 * 2))
+        var encoded: Pair<Int, Int>? = null
+        val recovered = t.store.recoverRecordings { pcm, rate, dest ->
+            encoded = pcm.size to rate
+            dest.writeText("aac")
+        }
+        assertEquals(1, recovered)
+        assertEquals(16_000 to 16_000, encoded)
+        val comment = book.comments.single()
+        assertEquals(42.0, comment.mediaTime, 0.0)
+        assertEquals(1.0, comment.duration, 0.01)
+        assertEquals(file.name, comment.audioFile)
+        assertEquals(Comment.TranscriptStatus.PENDING, comment.transcriptStatus)
+        assertEquals("aac", file.readText())
+        assertFalse(CommentRecorder.journalFile(file).exists())
+        assertEquals(0, t.store.recoverRecordings { _, _, _ -> })
+        recorder.stop()
+    }
+
+    @Test fun aSavedOrDiscardedRecordingLeavesNothingToRecover() = runTest {
+        val book = book()
+        val sb = open(book)
+        val saved = sb.newRecordingFile(10.0)!!.also { it.writeText("audio") }
+        assertTrue(sb.addComment(10.0, saved, 1.0))
+        val discarded = sb.newRecordingFile(20.0)!!.also { it.writeText("audio") }
+        sb.discardRecording(discarded)
+        assertEquals(0, t.store.recoverRecordings { _, _, _ -> })
+        assertEquals(1, book.comments.size)
     }
 
     @Test fun aBookmarkBecomesAPassage() = runTest {
@@ -194,8 +235,9 @@ class SessionBookTests {
     @Test fun aLibraryThatCannotBeWrittenIsReported() = runTest {
         val book = book()
         val sb = open(book)
-        // an unreadable library file is never overwritten
+        // an unreadable library file (and no readable copy of the save before it) is never overwritten
         File(t.root, "library.json").writeText("{ not json")
+        File(t.root, "library.json.bak").writeText("{ not json either")
         t.library.load()
         assertNotNull(t.library.loadError)
         val orphan = SessionBook(book, t.store, t.library)
@@ -265,7 +307,7 @@ class SessionBookTests {
         override fun update(info: NowPlaying) {}
     }
 
-    @Test fun stopCommentContinueWritesTheCommentToTheLibrary() = runTest {
+    @Test fun commentSpeakContinueWritesTheCommentToTheLibrary() = runTest {
         val book = book()
         val sb = open(book)
         var clock = 1000.0
@@ -289,7 +331,7 @@ class SessionBookTests {
         session.open(sb)
         session.togglePlay()
         pass(20.0)
-        say("stop")
+        say("comment")
         pass(0.5)
         assertNotNull(capture.recording)
         pass(3.0)
@@ -298,7 +340,7 @@ class SessionBookTests {
 
         val comment = book.comments.single()
         assertEquals(CommentRecord.Kind.COMMENT, comment.kind)
-        // anchored a reaction time before "stop"
+        // anchored a reaction time before "comment"
         assertEquals(20.0 - 0.35 - 1.5, comment.mediaTime, 0.3)
         assertEquals(3.0, comment.duration, 0.0)
         assertTrue(t.store.audioFile(comment, book)!!.exists())
@@ -307,9 +349,9 @@ class SessionBookTests {
         // and the position was written on the way
         assertTrue(reread().books.single().position > 10)
 
-        // "stop", then "cancel": the recording is gone, the library unchanged
+        // "comment", then "cancel": the recording is gone, the library unchanged
         pass(5.0)
-        say("stop")
+        say("comment")
         pass(0.5)
         val discarded = capture.recording!!
         pass(2.0)

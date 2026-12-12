@@ -108,7 +108,7 @@ fun SettingsScreen(
         ) {
             Group(
                 "Voice",
-                "Klopfgeist listens only while a book is open, and speech is recognized on this phone. Say a command on its own, at a normal volume, with a short pause before and after. " +
+                "Klopfgeist listens only while a book is open, and speech is recognized on this phone. Say a command on its own, at a normal volume, with a short pause before and after. “Stop” and “pause” pause the book and “comment” records a comment; with “Stop” Starts a Comment on, “stop” records as in earlier versions. " +
                     "A paused book stops listening after the time above${if (settings.stopListeningAfter > 0) ", after 1 minute in the background, or as soon as another app plays sound" else ""}; press Play or tap the status to listen again. Comments are transcribed in the book’s language unless you choose one, with names and terms from the text around them.",
             ) {
                 ToggleRow("Voice Commands", settings.voiceCommandsEnabled) { session.setVoiceCommands(it) }
@@ -117,6 +117,10 @@ fun SettingsScreen(
                         "Stop Listening When Paused", listOf(1, 5, 15, 0), settings.stopListeningAfter.toInt(),
                         { if (it == 0) "Never" else "After $it min" },
                     ) { settings.stopListeningAfter = it.toDouble() }
+                }
+                ToggleRow("“Stop” Starts a Comment", settings.stopStartsComment) {
+                    settings.stopStartsComment = it
+                    session.settingsChanged()
                 }
                 ChoiceRow("Command Language", VoiceCommand.Language.entries, settings.commandLanguage, { it.displayName }) {
                     settings.commandLanguage = it
@@ -127,15 +131,15 @@ fun SettingsScreen(
             }
             Group(
                 "Comments",
-                "A comment ends when you say “continue” or “weiter”${if (settings.endCommentOnSilence) ", or after the pause above" else ""} (or after 5 minutes). " +
-                    "The anchor moves the comment back a little, to the passage you were reacting to. After the comment, the book plays on from shortly before you said “stop”, starting at the beginning of a sentence when one is close.",
+                "A comment ends when you say “continue” or “weiter” (saved, the book plays on), “done” or “fertig” (saved, the book stays paused), “bookmark” (saved, plus a bookmark) or “cancel”${if (settings.endCommentOnSilence) ", or after the pause above" else ""} (or after 5 minutes). " +
+                    "The anchor moves the comment back a little, to the passage you were reacting to. After the comment, the book plays on from shortly before you said “comment”, starting at the beginning of a sentence when one is close.",
             ) {
                 ToggleRow("End Comment After Silence", settings.endCommentOnSilence) { settings.endCommentOnSilence = it }
                 if (settings.endCommentOnSilence) {
                     Stepper("After ${settings.silenceTimeout.toInt()} s of silence", settings.silenceTimeout, 3.0..20.0, 1.0) { settings.silenceTimeout = it }
                 }
-                Stepper("Anchor ${fmt1(settings.reactionOffset)} s before “stop”", settings.reactionOffset, 0.0..5.0, 0.5) { settings.reactionOffset = it }
-                Stepper("Play on from ${fmt1(settings.resumeRewind)} s before “stop”", settings.resumeRewind, 0.0..10.0, 0.5) { settings.resumeRewind = it }
+                Stepper("Anchor ${fmt1(settings.reactionOffset)} s before “comment”", settings.reactionOffset, 0.0..5.0, 0.5) { settings.reactionOffset = it }
+                Stepper("Play on from ${fmt1(settings.resumeRewind)} s before “comment”", settings.resumeRewind, 0.0..10.0, 0.5) { settings.resumeRewind = it }
                 Stepper("New books play at ${String.format(Locale.ROOT, "%.2g", settings.defaultRate)}×", settings.defaultRate, 0.7..2.5, 0.1) { settings.defaultRate = it }
             }
             Group("Playback", "When a book ends, Klopfgeist says its title and plays the next unfinished book in your library.") {
@@ -312,19 +316,24 @@ private fun Stepper(label: String, value: Double, range: ClosedFloatingPointRang
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CommandListScreen(onBack: () -> Unit) {
+fun CommandListScreen(stopStartsComment: Boolean = false, onBack: () -> Unit) {
     val p = Theme.palette
     val rows = listOf(
-        "stop / Stopp" to "Pause, beep, and record a comment",
-        "continue / weiter" to "Save the comment and play on",
-        "cancel / verwerfen" to "Discard the comment you're recording",
+        (if (stopStartsComment) "pause / Pause" else "stop, pause / Stopp, Pause") to "Pause the book",
+        (if (stopStartsComment) "stop, comment, note / Stopp, Kommentar, Notiz" else "comment, note / Kommentar, Notiz") to "Pause, beep, and record a comment (also while paused)",
+        "continue, play / weiter, abspielen" to "Play the book",
         "back / zurück" to "Back 15 s (say twice for 30 s)",
-        "again / nochmal" to "Repeat the current sentence",
+        "repeat, again / nochmal, wiederholen" to "Repeat the current sentence",
         "bookmark / Lesezeichen" to "Mark the sentence you just heard. Say it again within two minutes to mark the whole passage.",
         "faster, slower / schneller, langsamer" to "Change speed",
+        "help / Hilfe" to "Pause and hear what you can say",
+        "Next-track button" to "Start a comment (headset, steering wheel)",
+        "In a comment: continue / weiter" to "Save the comment and play on",
+        "In a comment: done / fertig" to "Save the comment and stay paused",
+        "In a comment: bookmark / Lesezeichen" to "Save what you said (if anything) and bookmark where the comment began",
+        "In a comment: cancel / verwerfen" to "Discard the comment you're recording",
         "weakness / Schwäche, strength / Stärke, question / Frage, minor / Kleinigkeit, summary / Zusammenfassung" to
             "Say one as the first word of a comment to sort it into the review draft (Export › Review draft).",
-        "Next-track button" to "Start a comment (headset, steering wheel)",
     )
     Scaffold(
         containerColor = p.background,

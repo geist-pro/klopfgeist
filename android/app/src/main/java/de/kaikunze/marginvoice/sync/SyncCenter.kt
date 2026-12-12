@@ -34,6 +34,8 @@ class SyncCenter(
     private val local: SyncLocal,
     private val scope: CoroutineScope,
     private val folder: (server: String, user: String, password: String) -> SyncFolder = { s, u, p -> WebDavFolder(davUrl(s, u), u, p) },
+    /** The stored app password (the Android keystore does not exist in JVM tests). */
+    private val password: () -> String? = { secrets?.get(PASSWORD) },
 ) {
     var enabled by mutableStateOf(prefs.getBoolean(ENABLED, false))
         private set
@@ -41,7 +43,7 @@ class SyncCenter(
         private set
     var user by mutableStateOf(prefs.getString(USER, "") ?: "")
         private set
-    val hasPassword: Boolean get() = !secrets?.get(PASSWORD).isNullOrEmpty()
+    val hasPassword: Boolean get() = !password().isNullOrEmpty()
 
     var isSyncing by mutableStateOf(false)
         private set
@@ -54,6 +56,8 @@ class SyncCenter(
 
     private val mutex = Mutex()
     private var pending: Job? = null
+    /** A sync was asked for and waits for the running one to finish. */
+    private val queued = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Sets the account; an empty password keeps the stored one. Turns sync on and runs it. */
     fun configure(server: String, user: String, password: String) {
@@ -79,23 +83,31 @@ class SyncCenter(
         if (!isSyncing) syncSoon(QUIET_MS)
     }
 
+    /**
+     * Asks for a sync after `delayMs`. A newer request replaces one that is still waiting, never the sync
+     * that is running (leaving the app asks every time, and would cut an upload short); that one is
+     * followed by one more sync, since the library may have changed after it began.
+     */
     fun syncSoon(delayMs: Long = 0) {
         if (!enabled) return
         pending?.cancel()
         pending = scope.launch {
             delay(delayMs)
-            sync()
+            // from here on cancelling `pending` no longer reaches the sync
+            if (queued.compareAndSet(false, true)) scope.launch { sync() }
         }
     }
 
     suspend fun sync() {
-        if (!enabled) return
-        val password = secrets?.get(PASSWORD)
+        if (!enabled) { queued.set(false); return }
+        val password = password()
         if (server.isEmpty() || user.isEmpty() || password.isNullOrEmpty()) {
+            queued.set(false)
             error = "Enter the server, user name and app password."
             return
         }
         mutex.withLock {
+            queued.set(false)
             isSyncing = true
             try {
                 val state = withContext(Dispatchers.IO) {

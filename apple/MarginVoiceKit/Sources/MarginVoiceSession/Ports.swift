@@ -43,6 +43,8 @@ public enum PlayerEvent: Sendable, Equatable {
   /// A phone call or Siri took the audio.
   case interruptionBegan
   case interruptionEnded
+  /// The book could not be played on (the player reports itself paused separately).
+  case failed(String)
   /// The system's audio services restarted: everything has to be set up again.
   case mediaServicesReset
 }
@@ -97,6 +99,8 @@ public enum CaptureEvent: Sendable, Equatable {
   case routeChanged(AudioRoute, AudioCoordinator.RouteReason)
   /// The microphone or recognizer stopped working.
   case failed(String)
+  /// The comment's recording could not be written further (what was written is kept).
+  case recordingFailed(String)
 }
 
 /// The audio session, the microphone, the command recognizer and the comment recorder.
@@ -172,7 +176,9 @@ public protocol ReviewBook: AnyObject {
   func sentenceStart(at time: Double) -> Double?
 
   /// Where the next comment's audio is written.
-  func newRecordingURL() -> URL?
+  /// Where a comment recorded at `anchor` (media time) goes. The anchor is noted next to it, so a recording an
+  /// app kill cut off can still become a comment at the next launch.
+  func newRecordingURL(at anchor: Double) -> URL?
   func discardRecording(_ url: URL)
   /// Each returns false when the library could not be written.
   func addComment(at time: Double, audio: URL, duration: Double) -> Bool
@@ -190,6 +196,8 @@ public struct SessionSettings: Sendable, Equatable {
   public var useHeadsetMicrophone = false
   public var reactionOffset = 1.5
   public var resumeRewind = 2.0
+  /// "Stop" starts a comment instead of pausing (the first versions' behaviour).
+  public var stopStartsComment = false
   public var endCommentOnSilence = false
   public var silenceTimeout = 6.0
   /// Minutes a paused book keeps listening; 0 = until it closes.

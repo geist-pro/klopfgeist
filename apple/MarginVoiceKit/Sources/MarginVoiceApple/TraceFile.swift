@@ -6,7 +6,7 @@ import os
 /// device afterwards without anyone exporting it first:
 ///
 ///     xcrun devicectl device copy from --device <id> --domain-type appDataContainer \
-///       --domain-identifier de.kaikunze.marginvoice --source Library/Caches/Traces --destination <dir>
+///       --domain-identifier pro.geist.klopfgeist --source Library/Caches/Traces --destination <dir>
 ///
 /// Same lines as Settings › Diagnostics exports (`TraceRecorder.jsonLine`), appended
 /// as they come. Bounded: when `current.jsonl` would grow past `maximumBytes` it

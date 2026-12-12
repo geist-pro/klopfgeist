@@ -65,6 +65,18 @@ class BookPackageTests {
         assertThrows(IllegalArgumentException::class.java) { BookPackage.unzip(ByteArrayInputStream(out.toByteArray()), dir) }
     }
 
+    /**
+     * An id that is not a UUID or a date that does not parse: the item is unreadable, not a reason to stop
+     * the whole sync (the app turned it into a UUID and a time and threw).
+     */
+    @Test fun idsAndDatesAreChecked() {
+        val good = """{"createdAt":"2026-10-29T10:00:00.000Z","id":"6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A6B","kind":"comment","mediaTime":1,"updatedAt":"2026-10-29T10:00:00Z"}"""
+        BookPackage.decodeComment(good)
+        assertThrows(IllegalArgumentException::class.java) { BookPackage.decodeComment(good.replace("6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A6B", "A")) }
+        assertThrows(IllegalArgumentException::class.java) { BookPackage.decodeComment(good.replace("2026-10-29T10:00:00Z", "yesterday")) }
+        assertThrows(IllegalArgumentException::class.java) { BookPackage.decodeBook(BookPackage.encode(book.copy(addedAt = "29.10.2026"))) }
+    }
+
     @Test fun newerFormatIsRefused() {
         val s = BookPackage.encode(book.copy(format = 2))
         assertThrows(IllegalArgumentException::class.java) { BookPackage.decodeBook(s) }

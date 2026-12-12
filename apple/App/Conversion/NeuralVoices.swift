@@ -1,4 +1,5 @@
 import AVFAudio
+import MarginVoiceApple
 import MarginVoiceCore
 import Foundation
 import Observation
@@ -277,11 +278,23 @@ actor NeuralSpeechHost {
     case .kokoro:
       #if canImport(KokoroTTS)
         guard let kokoro else { throw HostError.unavailable }
-        #if os(macOS)
-          return try kokoroGuarded(kokoro, text, voice: voice)
-        #else
-          return try kokoro.synthesize(text: text, voice: voice.preset, language: voice.language)
-        #endif
+        // In pieces, each with its own autorelease pool: within one call CoreML's buffers for unknown
+        // words pile up until it fails (a statistics table stalled a conversion; see `SpeechPieces`).
+        var audio: [Float] = []
+        for piece in SpeechPieces.pieces(of: text) {
+          try Task.checkCancellation()
+          if !audio.isEmpty { audio += [Float](repeating: 0, count: Int(NeuralVoiceCatalog.sampleRate * 0.05)) }
+          try autoreleasepool {
+            #if os(macOS)
+              let spoken = try kokoroGuarded(kokoro, piece, voice: voice)
+            #else
+              let spoken = try kokoro.synthesize(text: piece, voice: voice.preset, language: voice.language)
+            #endif
+            // speech-swift leaves most of each chunk's fixed 5 s window as silence
+            audio += SilenceTightening.tightened(spoken, sampleRate: NeuralVoiceCatalog.sampleRate)
+          }
+        }
+        return audio
       #else
         throw HostError.unavailable
       #endif
@@ -292,7 +305,7 @@ actor NeuralSpeechHost {
         let language = voice.language == "de" ? "german" : "english"
         // Qwen3 drifts on very long input; doc2audio sends it at most ~400 characters
         var audio: [Float] = []
-        for piece in Self.pieces(of: text, maxLength: 300) {
+        for piece in SpeechPieces.pieces(of: text) {
           try Task.checkCancellation()
           if !audio.isEmpty { audio += [Float](repeating: 0, count: Int(NeuralVoiceCatalog.sampleRate * 0.08)) }
           audio += qwen3.model.synthesizeWithVoiceCloneICL(
@@ -325,23 +338,4 @@ actor NeuralSpeechHost {
       return ref
     }
   #endif
-
-  /// Splits text longer than `maxLength` at clause ends (then spaces), keeping every character.
-  static func pieces(of text: String, maxLength: Int) -> [String] {
-    var rest = Substring(text)
-    var out: [String] = []
-    while rest.count > maxLength {
-      let window = rest.prefix(maxLength)
-      // a clause end in the second half of the window, else the last space
-      let half = window.index(window.startIndex, offsetBy: maxLength / 2)
-      let clause = window[half...].lastIndex(where: { ";:,".contains($0) }).map { rest.index(after: $0) }
-      let cut = clause ?? window.lastIndex(of: " ") ?? window.endIndex
-      let piece = rest[..<cut].trimmingCharacters(in: .whitespaces)
-      if !piece.isEmpty { out.append(piece) }
-      rest = rest[cut...]
-    }
-    let last = rest.trimmingCharacters(in: .whitespaces)
-    if !last.isEmpty { out.append(last) }
-    return out
-  }
 }

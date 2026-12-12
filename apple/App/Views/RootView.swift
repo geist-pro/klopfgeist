@@ -116,8 +116,12 @@ struct RootView: View {
         convert(url)
       } else if BookFiles.isAudio(url) || url.pathExtension.lowercased() == BookPackage.fileExtension {
         Task {
-          if let book = try? await store.importFiles([url], into: context, defaultRate: settings.defaultRate).first {
-            selection = book.id
+          do {
+            if let book = try await store.importFiles([url], into: context, defaultRate: settings.defaultRate).first {
+              selection = book.id
+            }
+          } catch {
+            session.errorMessage = "\(url.lastPathComponent) could not be opened: \(error.localizedDescription)"
           }
         }
       }

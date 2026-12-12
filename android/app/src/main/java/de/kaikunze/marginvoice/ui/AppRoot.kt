@@ -93,7 +93,7 @@ fun AppRoot(graph: AppGraph, requests: AppRequests, inbox: File, onPickAudiobook
     val nav = rememberSaveable(saver = Navigator.Saver) { Navigator() }
     val session = graph.session
     val importer = graph.importer
-    var loadError by remember { mutableStateOf<String?>(graph.library.loadError) }
+    var loadError by remember { mutableStateOf<String?>(graph.library.loadError ?: graph.library.loadWarning) }
     var showChapters by rememberSaveable { mutableStateOf(false) }
     var showExport by rememberSaveable { mutableStateOf(false) }
     var showSamples by rememberSaveable { mutableStateOf(false) }
@@ -263,7 +263,7 @@ fun AppRoot(graph: AppGraph, requests: AppRequests, inbox: File, onPickAudiobook
                         graph.settings, session, onBack = { nav.pop() }, onCommands = { nav.push(Route.Commands) }, onLog = { nav.push(Route.Log) },
                         sync = graph.sync, onLicences = { nav.push(Route.Licences) },
                     )
-                    top == Route.Commands -> CommandListScreen(onBack = { nav.pop() })
+                    top == Route.Commands -> CommandListScreen(stopStartsComment = graph.settings.stopStartsComment, onBack = { nav.pop() })
                     top == Route.Log -> CommandLogScreen(session, onBack = { nav.pop() })
                     top == Route.Licences -> LicencesScreen(onBack = { nav.pop() })
                 }
@@ -292,7 +292,15 @@ fun AppRoot(graph: AppGraph, requests: AppRequests, inbox: File, onPickAudiobook
     if (error != null) {
         AlertDialog(
             onDismissRequest = { session.errorMessage = null; importer.error = null; loadError = null },
-            title = { Text(if (session.errorMessage != null) "Something Went Wrong" else "Import Failed") },
+            title = {
+                Text(
+                    when {
+                        session.errorMessage != null -> "Something Went Wrong"
+                        importer.error != null -> "Import Failed"
+                        else -> "Library"
+                    },
+                )
+            },
             text = { Text(error) },
             confirmButton = { TextButton(onClick = { session.errorMessage = null; importer.error = null; loadError = null }) { Text("OK") } },
             containerColor = Theme.palette.surface,

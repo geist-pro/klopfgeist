@@ -109,6 +109,7 @@ class FakeCapture : AudioCapture {
     var recording: File? = null
         private set
     var recordedDuration = 4.0
+    var recordingError: String? = null
     /** How many `apply` calls were running at once at most: the session must never overlap them. */
     var mostAppliesAtOnce = 0
     private var appliesRunning = 0
@@ -158,7 +159,7 @@ class FakeCapture : AudioCapture {
 
     override fun stopRecording(): RecordingResult {
         recording = null
-        return RecordingResult(recordedDuration, null)
+        return RecordingResult(recordedDuration, recordingError)
     }
 
     override fun isOtherAudioPlaying() = otherAudio
@@ -207,7 +208,7 @@ class FakeBook : ReviewBook {
     override fun recentText(before: Double, seconds: Double): String? = bookText
     var sentenceStarts: Double? = null
     override fun sentenceStart(at: Double): Double? = sentenceStarts
-    override fun newRecordingFile(): File? = File("/tmp/comment-${comments.size + discarded}.m4a")
+    override fun newRecordingFile(at: Double): File? = File("/tmp/comment-${comments.size + discarded}.m4a")
     override fun discardRecording(file: File) {
         discarded += 1
     }

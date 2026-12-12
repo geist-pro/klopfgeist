@@ -136,6 +136,11 @@ public enum PDFLayoutAnalyzer {
         }
         inFrontMatter = false
       }
+      // a line that only says "References" ends the document whatever its style (plain-text prints have no
+      // heading fonts, Mac runs 2026-11-29)
+      if line.text.count < 40, TextCleanup.isReferencesHeading(TextCleanup.cleanHeading(line.text)) {
+        break
+      }
       // headings
       if let level = headingLevel(line, body: body, next: index < lines.count ? lines[index] : nil) {
         let text = TextCleanup.cleanHeading(line.text)

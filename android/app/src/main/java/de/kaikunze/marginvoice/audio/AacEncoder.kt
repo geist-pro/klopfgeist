@@ -36,9 +36,18 @@ class AacEncoder(file: File, override val sampleRate: Int, bitRate: Int = 64_000
     fun write(samples: ShortArray, offset: Int, count: Int) {
         var at = offset
         val end = offset + count
+        var waitingSince = 0L
         while (at < end) {
             val index = codec.dequeueInputBuffer(10_000)
-            if (index < 0) { drain(false); continue }
+            if (index < 0) {
+                // A codec that takes no input for seconds will not again; waiting for ever held the recorder's
+                // lock, and with it stopRecording on the main thread.
+                if (waitingSince == 0L) waitingSince = System.nanoTime()
+                else if (System.nanoTime() - waitingSince > 2_000_000_000L) throw java.io.IOException("The audio encoder stopped accepting audio.")
+                drain(false)
+                continue
+            }
+            waitingSince = 0L
             val buffer = codec.getInputBuffer(index)!!.order(ByteOrder.nativeOrder())
             val n = minOf(end - at, buffer.capacity() / 2)
             buffer.asShortBuffer().put(samples, at, n)

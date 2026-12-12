@@ -88,6 +88,7 @@ class AndroidAudioCapture(
     private val recognizer = VoskRecognizer()
     private val recorder = CommentRecorder().apply {
         onFinishFailed = { file, e -> main.post { note("Could not finish the recording ${file.name}: ${e.message}", false) } }
+        onWriteFailed = { e -> main.post { onEvent?.invoke(CaptureEvent.RecordingFailed(e.message ?: e.toString())) } }
     }
     private val lock = Any()
     private var record: AudioRecord? = null
@@ -97,6 +98,14 @@ class AndroidAudioCapture(
     private var detector: UtteranceDetector? = null
     private var level = 0f
     private var serviceRunning = false
+
+    /**
+     * This app put the phone in communication mode (the headset's call microphone). The player tells its
+     * own mode from another app's call by this, not by the setting: with the setting on, a VoIP call in
+     * another app was taken for our own and did not pause the book.
+     */
+    @Volatile var holdsCommunicationDevice = false
+        private set
     /** One rebuild at a time: `apply` and the repair after a dead recorder never interleave. */
     private val rebuilding = Mutex()
     private var applied = AudioPlan.inactive
@@ -272,7 +281,13 @@ class AndroidAudioCapture(
             error("In the background: the microphone starts when Klopfgeist is open again")
         }
         waitingForForeground = false
-        install(plan)
+        try {
+            install(plan)
+        } catch (e: Exception) {
+            // no microphone after all ("another app is using the microphone"): no "Listening" notification either
+            stopService()
+            throw e
+        }
     }
 
     private fun status(problem: String?): CaptureStatus {
@@ -452,16 +467,19 @@ class AndroidAudioCapture(
         stopServiceNow()
         serviceRunning = false
         audio.clearCommunicationDevice()
+        holdsCommunicationDevice = false
     }
 
     /** The car or headset microphone over Bluetooth only when the plan allows it: it drops the book to call quality. */
     private fun chooseCommunicationDevice(allowed: Boolean) {
         if (!allowed) {
             audio.clearCommunicationDevice()
+            holdsCommunicationDevice = false
             return
         }
         val headset = audio.availableCommunicationDevices.firstOrNull { AudioRoutes.isHeadsetMicrophone(it.type) }
         if (headset != null) audio.setCommunicationDevice(headset) else audio.clearCommunicationDevice()
+        holdsCommunicationDevice = headset != null
     }
 
     private fun preferCommunicationDevice(r: AudioRecord?, allowed: Boolean) {

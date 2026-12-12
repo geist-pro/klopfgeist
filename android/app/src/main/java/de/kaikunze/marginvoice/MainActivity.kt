@@ -28,35 +28,27 @@ import de.kaikunze.marginvoice.ui.AppRequests
 import de.kaikunze.marginvoice.ui.AppRoot
 import de.kaikunze.marginvoice.ui.MarginVoiceTheme
 import de.kaikunze.marginvoice.ui.Theme
-import kotlinx.coroutines.CompletableDeferred
 import java.io.File
 
 class MainActivity : ComponentActivity() {
-    private val requests = AppRequests()
+    /** In the app, not the Activity: documents waiting for the convert sheet survive a rotation. */
+    private val requests get() = (application as MarginVoiceApplication).graph.requests
     private var controller: ListenableFuture<MediaController>? = null
     private var resumed by mutableIntStateOf(0)
-    private var permission: CompletableDeferred<Boolean>? = null
-
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        permission?.complete(result[Manifest.permission.RECORD_AUDIO] == true)
+        (application as MarginVoiceApplication).graph.permissions.answer(result[Manifest.permission.RECORD_AUDIO] == true)
     }
     private val pickAudiobooks = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) requests.imports = requests.imports + uris.map { ImportSource.of(this, it) }
+        if (uris.isNotEmpty()) requests.imports = requests.imports + uris.map { ImportSource.of(applicationContext, it) }
     }
     private val pickDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { requests.conversions.add(ImportSource.of(this, it)) }
+        uri?.let { requests.conversions.add(ImportSource.of(applicationContext, it)) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         val graph = (application as MarginVoiceApplication).graph
-        graph.capture.requestPermission = {
-            CompletableDeferred<Boolean>().also {
-                permission = it
-                askPermission.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
-            }.await()
-        }
         val inbox = File(getExternalFilesDir(null), "Inbox").also { it.mkdirs() }
         if (savedInstanceState == null) handle(intent)
         setContent {
@@ -88,6 +80,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        (application as MarginVoiceApplication).graph.permissions.attach {
+            askPermission.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
+        }
         (application as MarginVoiceApplication).graph.session.setInForeground(true)
         // a controller keeps the media session (notification, lock screen, headset buttons) connected;
         // Robolectric (the JVM UI tests) can't bind services
@@ -101,6 +96,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        (application as MarginVoiceApplication).graph.permissions.detach()
         (application as MarginVoiceApplication).graph.session.setInForeground(false)
         // leaving the app: hand this device's comments over now
         (application as MarginVoiceApplication).graph.sync.syncSoon()
@@ -118,7 +114,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
             else -> emptyList()
         }
-        if (uris.isNotEmpty()) requests.receive(uris.map { ImportSource.of(this, it) })
+        if (uris.isNotEmpty()) requests.receive(uris.map { ImportSource.of(applicationContext, it) })
         if (BuildConfig.DEBUG) {
             // adb shell am start -n pro.geist.klopfgeist/de.kaikunze.marginvoice.MainActivity --ei open 0 --ez play true --es show notes|chapters|export|settings|nowplaying
             // --ez clearLibrary true deletes every book (the settings stay), before anything else

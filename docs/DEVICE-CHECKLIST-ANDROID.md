@@ -8,7 +8,7 @@ after anything that goes wrong: it holds the last ~4000 inputs and decisions.
 
 Reading a trace: one JSON object per line, `t` in seconds, `kind` one of `hypothesis` (what
 Vosk reported, with word times), `speech` (energy detector), `mode`
-(`listening` | `listeningOverSpeaker` | `recording`), `outcome` (`fire stop “stop”`,
+(`listening` | `listeningOverSpeaker` | `recording`), `outcome` (`fire comment “comment”`,
 `reject notIsolated “continue”`), `machine` (event, state, effects), `route`, `plan` (what the
 audio setup was brought to, and `change`: `none` < `recognizer` < `session` < `capture`),
 `microphoneRestarted`, `remote`, `note` (every command-log line). `tools/device-audio-trace.sh`
@@ -22,7 +22,7 @@ adds audio focus and the recording source from `dumpsys`.
 
 ## The loop
 
-3. **Speaker, "stop" → comment → "continue".** Earcons, resume 2 s back at a sentence start,
+3. **Speaker, "comment" → comment → "continue".** Earcons, resume 2 s back at a sentence start,
    transcript, "Matched to the text".
    Log: `“stop” stands out (+x/+y dB) at … dBFS, gain … dB, contrast gate ≥ 6 dB (speaker, book playing)`,
    `“stop” → stop at m:ss`, then `“continue” heard at … dBFS, gain … dB, no gate (recording)`,
@@ -37,7 +37,7 @@ adds audio focus and the recording source from `dumpsys`.
 6. **Headphones (Bluetooth).** Same loop as 3.
    Log: `Microphone: Built-in microphone, book on <headphones>` (no `echo cancellation on`),
    `“stop” heard at … dBFS, gain … dB, no gate (headphones)`; no `stands out` lines at all.
-   Trace: `plan` with `"bookAudible":false`; from open to the first "stop" exactly one `plan` with
+   Trace: `plan` with `"bookAudible":false`; from open to the first "comment" exactly one `plan` with
    `change` `capture` (Play does not rebuild the microphone on headphones).
 
 ## Quiet voice (the archived app needed a raised voice)
@@ -50,19 +50,19 @@ room. Each case should work at the first try; if one does not, export the trace 
    Log: `“continue” heard at -4x dBFS, gain +1x…+2x dB, no gate (book paused)`, then `→ resume`.
    A `gain` near +0 dB with a level below −35 dBFS means the gain was held down (steady noise:
    compare the room; or a loud sound in the half second before).
-8. **Recording, speaker.** "stop" (normal voice), speak a quiet comment, pause, quiet "continue".
+8. **Recording, speaker.** "comment" (normal voice), speak a quiet comment, pause, quiet "continue".
    Log: `“continue” heard at … dBFS, gain … dB, no gate (recording)`, `Saved comment`. Also
    quiet "cancel": `no gate (recording)`, the comment is discarded.
-9. **Playing, speaker.** Quiet "stop" over the book at medium volume. This is the one case where
+9. **Playing, speaker.** Quiet "comment" over the book at medium volume. This is the one case where
    loudness still counts, by design: the word has to stand 6 dB above what is left of the book.
    Log: either `“stop” stands out (+x/+y dB) …` and `→ stop`, or
    `Ignored “stop” (not on its own: +x/+y dB) at … dBFS, gain … dB, contrast gate ≥ 6 dB (speaker, book playing)`.
    Note x/y with Echo Cancellation on and off, and at two book volumes: these figures decide whether
    `CommandGatePolicy.minimumContrast` (6 dB) can come down. No line at all: Vosk did not hear
    the word (the trace has no `hypothesis` containing it); note the book volume.
-10. **Playing, headphones.** Quiet "stop".
+10. **Playing, headphones.** Quiet "comment".
     Log: `“stop” heard at … dBFS, gain … dB, no gate (headphones)`, `→ stop`.
-11. **After the tone.** "stop", wait for the record tone, say nothing for a second, quiet
+11. **After the tone.** "comment", wait for the record tone, say nothing for a second, quiet
     "cancel". Log: `heard … gain` well above +0 dB (the archived front end kept the gain down for
     many seconds after the tone).
 
@@ -101,10 +101,10 @@ room. Each case should work at the first try; if one does not, export the trace 
 
 19. **A call during a comment** (screen locked): Log `Audio interrupted: comment saved`; after
     the call the status returns to Listening (trace: `plan` `change` `capture`, `microphoneRestarted`).
-20. **Nothing said.** "stop", then silence: Log `Nothing said, comment discarded, the book stays
+20. **Nothing said.** "comment", then silence: Log `Nothing said, comment discarded, the book stays
     paused` after 20 s; `Stopped listening: paused for N min` after the time in Settings
     (`paused in the background` after 1 min with the app in the background). Play listens again.
-21. **Another app starts.** "stop", then start a YouTube video: Log `Another app started playing:
+21. **Another app starts.** "comment", then start a YouTube video: Log `Another app started playing:
     comment saved|discarded, the book stays paused` within ~3 s, then `Stopped listening: another
     app is playing`; the microphone notification and the green dot go away; the video is not
     interrupted later.

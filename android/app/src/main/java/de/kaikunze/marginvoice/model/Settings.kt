@@ -15,9 +15,11 @@ class Settings(private val store: KeyValueStore, systemLanguage: String = Locale
     )
     /** Language comments are spoken in (transcription locale). */
     var commentLanguage: CommentLanguage by Choice("commentLanguage", CommentLanguage.SAME_AS_BOOK, CommentLanguage.entries, { it.raw })
-    /** Seconds subtracted from the "stop" time to anchor what you just heard. */
+    /** "Stop" starts a comment, as in the first versions; otherwise it only pauses and "comment" records. */
+    var stopStartsComment: Boolean by Flag("stopStartsComment", false)
+    /** Seconds subtracted from the "comment" time to anchor what you just heard. */
     var reactionOffset: Double by Number("reactionOffset", 1.5)
-    /** After a comment, play on from this many seconds before "stop" was said. */
+    /** After a comment, play on from this many seconds before "comment" was said. */
     var resumeRewind: Double by Number("resumeRewind", 2.0)
     /** End a comment after `silenceTimeout` of silence; otherwise only "continue" (or a tap) ends it. */
     var endCommentOnSilence: Boolean by Flag("endCommentOnSilence", false)

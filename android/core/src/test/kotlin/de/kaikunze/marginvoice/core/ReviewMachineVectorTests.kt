@@ -14,7 +14,10 @@ class ReviewMachineVectorTests {
     data class VectorFile(val cases: List<Case>)
 
     @Serializable
-    data class Case(val name: String, val steps: List<Step>)
+    data class Case(val name: String, val steps: List<Step>, val settings: VectorSettings? = null)
+
+    @Serializable
+    data class VectorSettings(val stopStartsComment: Boolean? = null)
 
     @Serializable
     data class Step(
@@ -39,6 +42,7 @@ class ReviewMachineVectorTests {
         val failures = ArrayList<String>()
         for (c in cases) {
             val machine = ReviewMachine()
+            c.settings?.stopStartsComment?.let { machine.settings = machine.settings.copy(stopStartsComment = it) }
             for ((i, step) in c.steps.withIndex()) {
                 val where = "${c.name}, step ${i + 1} (${step.action})"
                 val parts = step.action.split(":").filter { it.isNotEmpty() }
@@ -98,11 +102,13 @@ class ReviewMachineVectorTests {
             is Effect.Beep -> "beep:${camel(effect.earcon.name)}"
             is Effect.StartRecording -> "startRecording:${number(effect.anchor)}"
             is Effect.FinishRecording -> "finishRecording:${effect.save}"
+            Effect.FinishRecordingIfSpoken -> "finishRecordingIfSpoken"
             is Effect.AddBookmark -> "addBookmark:${number(effect.at)}"
             is Effect.CloseBookmark -> "closeBookmark:${number(effect.at)}"
             is Effect.SetRate -> "setRate:${number(effect.rate)}"
             Effect.RestartSentence -> "restartSentence"
             is Effect.Announce -> "announce:${effect.text}"
+            Effect.AnnounceHelp -> "announceHelp"
         }
     }
 }

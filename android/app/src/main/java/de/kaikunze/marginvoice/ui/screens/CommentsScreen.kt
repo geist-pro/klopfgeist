@@ -251,7 +251,7 @@ internal fun CommentsEmpty(filter: KindFilter, modifier: Modifier = Modifier) {
     } else {
         EmptyState(
             Icons.Outlined.ChatBubbleOutline, "No Comments Yet",
-            "While the book plays, say “stop”, wait for the beep, and speak. Say “continue” when you’re done.",
+            "Say “comment”, wait for the beep, and speak. Say “continue” to play on, or “done” to stay paused.",
             modifier,
         )
     }

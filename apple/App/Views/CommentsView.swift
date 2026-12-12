@@ -296,7 +296,7 @@ struct CommentsView: View {
   /// Nothing lies ahead: how new comments get here.
   private var aheadHint: some View {
     let phrases = VoiceCommand.phrases(settings.commandLanguage)
-    let stop = phrases[.stop]?.first ?? "stop"
+    let stop = phrases[.comment]?.first ?? "comment"
     let resume = phrases[.resume]?.first ?? "continue"
     return Text("Comments you make from here on appear here as you go. Say “\(stop)”, speak, then “\(resume)”.")
       .font(.subheadline)

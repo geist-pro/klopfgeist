@@ -47,6 +47,8 @@ sealed interface PlayerEvent {
     /** A phone call or the assistant took the audio. */
     data object InterruptionBegan : PlayerEvent
     data object InterruptionEnded : PlayerEvent
+    /** The book could not be played on (the player reports itself paused separately). */
+    data class Failed(val why: String) : PlayerEvent
     /** The system's audio services restarted: everything has to be set up again. */
     data object MediaServicesReset : PlayerEvent
 }
@@ -85,6 +87,8 @@ sealed interface CaptureEvent {
     data class RouteChanged(val route: AudioRoute, val reason: AudioCoordinator.RouteReason) : CaptureEvent
     /** The microphone or recognizer stopped working. */
     data class Failed(val why: String) : CaptureEvent
+    /** The comment's recording could not be written further (what was written is kept). */
+    data class RecordingFailed(val why: String) : CaptureEvent
 }
 
 /** What [AudioCapture.stopRecording] returns. `error` when the recording stopped early. */
@@ -154,7 +158,11 @@ interface ReviewBook {
     fun sentenceStart(at: Double): Double?
 
     /** Where the next comment's audio is written. */
-    fun newRecordingFile(): File?
+    /**
+     * Where a comment recorded at `anchor` (media time) goes. The anchor is noted next to it, so a recording an
+     * app kill cut off can still become a comment at the next launch.
+     */
+    fun newRecordingFile(at: Double): File?
     fun discardRecording(file: File)
     /** Each returns false when the library could not be written. */
     fun addComment(at: Double, audio: File, duration: Double): Boolean
@@ -172,6 +180,8 @@ data class SessionSettings(
     val useHeadsetMicrophone: Boolean = false,
     val reactionOffset: Double = 1.5,
     val resumeRewind: Double = 2.0,
+    /** "Stop" starts a comment instead of pausing (the first versions' behaviour). */
+    val stopStartsComment: Boolean = false,
     val endCommentOnSilence: Boolean = false,
     val silenceTimeout: Double = 6.0,
     /** Minutes a paused book keeps listening; 0 = until it closes. */

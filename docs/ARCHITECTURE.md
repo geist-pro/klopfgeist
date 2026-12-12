@@ -54,7 +54,7 @@ next failure on a real headset arrives as data.
 1. The recognizer adapter turns each result into a `Hypothesis` (words with start/end on the
    microphone timeline) and sends `.hypothesis`. The energy detector sends `.speech`.
 2. `CommandDetector` looks for a command phrase at the end of what was heard. It needs a
-   pause before it (0.3 s listening, 0.45 s in a comment) and has to stay the last thing
+   pause before it (0.3 s, listening and in a comment; in a comment the command also has to be followed by a longer silence, and a pause the word times hide is taken from the energy detector) and has to stay the last thing
    heard for a settle time (0.3 s / 0.6 s) counted from when the recognizer reported it.
 3. A fired command goes to `ReviewMachine` with the book time at which it was *said*
    (microphone time mapped through recent clock samples, minus the route latency).

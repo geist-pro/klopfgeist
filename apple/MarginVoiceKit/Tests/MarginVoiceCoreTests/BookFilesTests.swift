@@ -61,6 +61,32 @@ struct BookFilesTests {
     #expect(VoiceCommand.Language.detect("The results show that the robot cleans the wall faster than before.") == .english)
   }
 
+  /// Field test (Mac, 2026-11-29): a German proposal whose first lines are English titles was read as
+  /// English with 99 % confidence, and narrated by an English voice. The recognizer weighs the start of
+  /// the text far too much; the language is what most of the text is in.
+  @Test func aGermanTextWithEnglishTitlesIsGerman() {
+    let titles = """
+      Project initiative: Collaboration in Human–AI Engineering.
+
+      AI-Augmented Quality Engineering – The Best of Both Worlds: AI Speed and High-Quality Engineering, \
+      Human Engineers Inside.
+
+      """
+    let body = String(
+      repeating: """
+        Niedersachsens international ausgerichtete Industrie ist in hohem Maße von leistungsfähigen \
+        Engineering-Prozessen abhängig. Die Projektinitiative verbindet Forschung und Anwendung, damit \
+        Unternehmen neue Werkzeuge früh und mit überschaubarem Risiko erproben können. \
+
+        """, count: 12)
+    #expect(VoiceCommand.Language.detect(titles + body) == .german)
+    // and the other way round: an English paper with a German title stays English
+    let english = String(
+      repeating: "The participants reported that the ambient feedback reduced their perceived effort compared to the baseline. ",
+      count: 20)
+    #expect(VoiceCommand.Language.detect("Kopfhaltung und Lesen: eine Studie.\n\n" + english) == .english)
+  }
+
   @Test func chapterAtTime() {
     let chapters = [ChapterMark(title: "A", start: 0, end: 10), ChapterMark(title: "B", start: 10, end: 20)]
     #expect(chapters.index(at: 5) == 0)

@@ -2,6 +2,7 @@ import AVFAudio
 #if os(iOS)
   import BackgroundTasks
 #endif
+import MarginVoiceApple
 import MarginVoiceCore
 import Foundation
 import Observation

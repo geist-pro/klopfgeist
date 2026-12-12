@@ -73,7 +73,9 @@ final class CommentProcessor {
         let raw = try await engines.transcribe(url, language.locale, vocabulary)
         // deleted while it was being transcribed
         guard Self.exists(comment) else { return }
-        let stripped = VoiceCommand.strippingTrailingCommand(raw, languages: Set(VoiceCommand.Language.allCases))
+        let languages = Set(VoiceCommand.Language.allCases)
+        // the commands that started and ended the comment are not part of it
+        let stripped = VoiceCommand.strippingLeadingCommand(VoiceCommand.strippingTrailingCommand(raw, languages: languages), languages: languages)
         // "weakness: …" sorts the comment into the review draft; the tag word leaves the transcript
         let (tag, text) = ReviewTag.extract(stripped)
         comment.transcript = text

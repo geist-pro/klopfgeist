@@ -58,28 +58,50 @@ class SyncEngine(private val folder: SyncFolder, private val local: SyncLocal, p
     private var uploaded = 0
     private var downloaded = 0
     private var deleted = 0
+    /** The files next to each readable book.json in the store. */
+    private val remoteFiles = HashMap<String, Set<String>>()
 
     suspend fun sync(state: SyncState): Report {
         cache = HashMap()
+        remoteFiles.clear()
         uploaded = 0; downloaded = 0; deleted = 0
 
         val (remoteBooks, unreadable) = remoteBooks(state)
         val localBooks = local.books().associateBy { it.id.uppercase() }
         val merged = SyncMerge.merge(state.books, localBooks.mapValues { item(it.value) }, remoteBooks.mapValues { item(it.value) }, unreadable)
         val removed = HashSet<String>()
+        val base = merged.base.toMutableMap()
         for (action in merged.actions) when (action) {
             is Action.PutRemote -> uploadBook(action.value)
-            is Action.PutLocal -> { local.putBook(action.value) { p, d -> fetch("${bookPath(action.id)}/$p", d) }; downloaded++ }
+            is Action.PutLocal -> {
+                val missing = missingFiles(action.value)
+                if (missing.isEmpty()) {
+                    local.putBook(action.value) { p, d -> fetch("${bookPath(action.id)}/$p", d) }
+                    downloaded++
+                } else {
+                    // Not in the store yet (an upload under way) or lost there: try again next time, and
+                    // let the sync go on. Stopping here would stop every later sync at the same book.
+                    log("${action.id}: ${missing.joinToString()} not in the store, the book waits")
+                    state.books[action.id]?.let { base[action.id] = it } ?: base.remove(action.id)
+                }
+            }
             is Action.DeleteRemote -> { folder.delete(bookPath(action.id)); removed.add(action.id); deleted++ }
             is Action.DeleteLocal -> { local.deleteBook(action.id); removed.add(action.id); deleted++ }
         }
 
         val comments = HashMap<String, Map<String, String>>()
-        for (id in merged.base.keys) {
+        for (id in base.keys) {
             if (id in removed) continue
             comments[id] = syncComments(id, state.comments[id].orEmpty(), state)
         }
-        return Report(SyncState(merged.base, comments, cache), uploaded, downloaded, deleted)
+        return Report(SyncState(base, comments, cache), uploaded, downloaded, deleted)
+    }
+
+    /** The files of a book from the store that are neither there nor on this device. */
+    private suspend fun missingFiles(book: PackagedBook): List<String> {
+        val there = remoteFiles[book.id.uppercase()].orEmpty()
+        return listOfNotNull(book.audioFile, book.textFile, book.timingFile, book.sourceFile)
+            .filter { it !in there && local.file(book.id, it) == null }
     }
 
     private fun item(b: PackagedBook) = SyncMerge.Item(b, BookPackage.hash(b), BookPackage.date(b.updatedAt))
@@ -109,12 +131,21 @@ class SyncEngine(private val folder: SyncFolder, private val local: SyncLocal, p
         }
         for (dir in dirs.filter { it.isFolder }) {
             // a book without book.json is still being uploaded
-            val meta = folder.list("$BOOKS/${dir.name}")?.firstOrNull { it.name == BookPackage.BOOK_FILE }
+            val items = folder.list("$BOOKS/${dir.name}").orEmpty()
+            val meta = items.firstOrNull { it.name == BookPackage.BOOK_FILE }
             if (meta == null) { unreadable.add(dir.name.uppercase()); continue }
             val book = runCatching { BookPackage.decodeBook(json("$BOOKS/${dir.name}/${meta.name}", meta.tag, state)) }
                 .onFailure { log("skipping ${dir.name}: ${it.message}") }.getOrNull()
             if (book == null) { unreadable.add(dir.name.uppercase()); continue }
             result[book.id.uppercase()] = book
+            remoteFiles[book.id.uppercase()] = items.filter { !it.isFolder }.map { it.name }.toSet()
+        }
+        // Most books known from the last sync gone at once: a store that is not all there yet (a folder still
+        // filling), not deletions. Taken for deletions they went here, and from here to the other devices.
+        val missing = state.books.keys - result.keys - unreadable
+        if (missing.size >= 2 && missing.size * 2 > state.books.size) {
+            log("the store lists only ${state.books.size - missing.size} of ${state.books.size} books: nothing is deleted")
+            unreadable.addAll(missing)
         }
         return result to unreadable
     }
@@ -143,8 +174,12 @@ class SyncEngine(private val folder: SyncFolder, private val local: SyncLocal, p
         val listing = found.orEmpty()
         val names = listing.map { it.name }.toMutableSet()
         val remote = HashMap<String, PackagedComment>()
-        // no comments folder although comments were synced before: unreadable, not deleted
-        val unreadable = if (found == null) base.keys.toMutableSet() else HashSet()
+        // No comments folder: nothing in the store was agreed on, so every comment here is uploaded and none
+        // is deleted. Keeping the old agreement instead would delete them here as soon as a new comment
+        // brought the folder back ("in the base, unchanged here, gone from the store").
+        @Suppress("NAME_SHADOWING")
+        val base = if (found == null) emptyMap() else base
+        val unreadable = HashSet<String>()
         for (f in listing.filter { !it.isFolder && it.name.endsWith(".json") }) {
             val c = runCatching { BookPackage.decodeComment(json("$dir/${f.name}", f.tag, state)) }
                 .onFailure { log("skipping comment ${f.name}: ${it.message}") }.getOrNull()
@@ -167,7 +202,14 @@ class SyncEngine(private val folder: SyncFolder, private val local: SyncLocal, p
                 folder.write("$dir/${c.id.uppercase()}.json", json.size.toLong()) { json.inputStream() }
                 uploaded++
             }
-            is Action.PutLocal -> { local.putComment(bookId, action.value) { p, d -> fetch("${bookPath(bookId)}/$p", d) }; downloaded++ }
+            is Action.PutLocal -> {
+                local.putComment(bookId, action.value) { p, d ->
+                    // a recording missing in the store: the comment comes without it rather than stopping the sync
+                    if (p.removePrefix("${BookPackage.COMMENTS_DIR}/") in names) fetch("${bookPath(bookId)}/$p", d)
+                    else log("$bookId: $p is not in the store, the comment comes without its recording")
+                }
+                downloaded++
+            }
             is Action.DeleteRemote -> {
                 val c = remote[action.id]
                 folder.delete("$dir/${action.id}.json")

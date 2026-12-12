@@ -41,12 +41,17 @@ public struct ReviewMachine: Sendable, Equatable {
     case beep(Earcon)
     case startRecording(anchor: Double)
     case finishRecording(save: Bool)
+    /// Keeps the comment only when something was said before the command that ended it
+    /// ("…unclear figure. Bookmark." keeps it, "comment", "bookmark" does not).
+    case finishRecordingIfSpoken
     case addBookmark(at: Double)
     /// Extends the open bookmark to a passage ending here.
     case closeBookmark(at: Double)
     case setRate(Double)
     case restartSentence
     case announce(String)
+    /// Say which commands work now (`VoiceCommand.help`).
+    case announceHelp
   }
 
   public struct Settings: Sendable, Equatable {
@@ -62,6 +67,8 @@ public struct ReviewMachine: Sendable, Equatable {
     /// Headsets and cars send some button presses twice (or as "toggle" plus "play"):
     /// a second transport button within this time is the same press.
     public var remoteDebounce: Double = 0.3
+    /// "Stop" starts a comment, as in the first versions, instead of only pausing.
+    public var stopStartsComment = false
     public init() {}
   }
 
@@ -127,10 +134,11 @@ public struct ReviewMachine: Sendable, Equatable {
       }
     }
     if case .recording = state {} else { pausedByRemoteWhileRecording = false }
+    let startsComment = event == .command(.comment) || (state == .playing && settings.stopStartsComment && event == .command(.stop))
     switch (state, event) {
     // start a comment
-    case (.playing, .command(.stop)), (.playing, .remote(.next)), (.playing, .commentButton),
-      (.paused, .remote(.next)), (.paused, .commentButton):
+    case (.playing, _) where startsComment, (.paused, _) where startsComment,
+      (.playing, .remote(.next)), (.playing, .commentButton), (.paused, .remote(.next)), (.paused, .commentButton):
       let anchor = max(0, time - (state == .playing ? settings.reactionOffset : 0))
       state = .recording(anchor: anchor)
       stoppedAt = time
@@ -143,15 +151,20 @@ public struct ReviewMachine: Sendable, Equatable {
       state = .playing
       return [.finishRecording(save: true), .beep(.recordSaved), .seekToSentence(near: resumePoint), .play]
 
+    // finish it, and the book stays paused
+    case (.recording, .command(.done)):
+      state = .paused
+      return [.finishRecording(save: true), .beep(.recordSaved), .seekToSentence(near: resumePoint)]
+
     case (.recording, .command(.cancel)), (.recording, .remote(.previous)):
       state = .playing
       return [.finishRecording(save: false), .beep(.recordDiscarded), .seekToSentence(near: resumePoint), .play]
 
-    // "stop", then "mark this": a bookmark, not a comment
+    // "bookmark" ends the comment (kept when something was said) and bookmarks where it began
     case (.recording(let anchor), .command(.mark)):
       state = .playing
       openBookmark = (anchor, now)
-      return [.finishRecording(save: false), .addBookmark(at: anchor), .beep(.bookmark), .seekToSentence(near: resumePoint), .play]
+      return [.finishRecordingIfSpoken, .addBookmark(at: anchor), .beep(.bookmark), .seekToSentence(near: resumePoint), .play]
 
     case (.recording, .commentAbandoned(let save)):
       state = .paused
@@ -161,12 +174,18 @@ public struct ReviewMachine: Sendable, Equatable {
       return []  // everything else is part of the comment
 
     // transport
-    case (.paused, .command(.resume)), (.paused, .remote(.play)), (.paused, .remote(.playPause)):
+    case (.paused, .command(.resume)), (.paused, .command(.play)), (.paused, .remote(.play)), (.paused, .remote(.playPause)):
       state = .playing
       return [.play]
-    case (.playing, .remote(.pause)), (.playing, .remote(.playPause)):
+    case (.playing, .command(.stop)), (.playing, .command(.pause)), (.playing, .remote(.pause)), (.playing, .remote(.playPause)):
       state = .paused
       return [.pause]
+    // the list of commands is not said over the book
+    case (.playing, .command(.help)):
+      state = .paused
+      return [.pause, .announceHelp]
+    case (.paused, .command(.help)):
+      return [.announceHelp]
     case (_, .command(.back)), (_, .remote(.previous)):
       var step = settings.backStep
       if let last = lastBack, now - last.wall < 8 { step *= 2 }

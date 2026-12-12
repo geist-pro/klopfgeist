@@ -9,9 +9,11 @@ public enum ZipArchive {
     case malformed(String)
     case unsupported(String)
     case badPath(String)
+    case tooLarge
 
     public var errorDescription: String? {
       switch self {
+      case .tooLarge: "The package is too large for a zip file (4 GB, 65,535 files)."
       case .malformed(let s): "Not a valid zip file: \(s)"
       case .unsupported(let s): "Unsupported zip entry: \(s)"
       case .badPath(let s): "Bad path in package: \(s)"
@@ -42,6 +44,9 @@ public enum ZipArchive {
   // MARK: Writing
 
   public static func write(_ entries: [Entry], to url: URL) throws {
+    // the plain zip format counts entries in 16 bits and sizes and offsets in 32: past that UInt16(…) and
+    // UInt32(…) below would stop the app
+    guard entries.count <= Int(UInt16.max) else { throw ZipError.tooLarge }
     FileManager.default.createFile(atPath: url.path, contents: nil)
     let out = try FileHandle(forWritingTo: url)
     defer { try? out.close() }
@@ -53,6 +58,9 @@ public enum ZipArchive {
       let stored = storedExtensions.contains((entry.path as NSString).pathExtension.lowercased())
       let body = stored ? raw : (deflate(raw) ?? raw)
       let method: UInt16 = !stored && body.count < raw.count ? 8 : 0
+      guard raw.count <= Int(UInt32.max), UInt64(offset) + UInt64(body.count) + UInt64(entry.path.utf8.count) + 30 <= UInt64(UInt32.max) else {
+        throw ZipError.tooLarge
+      }
       let name = Data(entry.path.utf8)
       var local = Data()
       local.le32(0x0403_4b50)

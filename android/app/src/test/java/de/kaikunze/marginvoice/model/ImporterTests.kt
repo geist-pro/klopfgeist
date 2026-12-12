@@ -46,6 +46,19 @@ class ImporterTests {
         assertNull(importer.error)
     }
 
+    /** One damaged package in the inbox stopped every other import, on every return to the app. */
+    @Test fun anUnreadablePackageInTheInboxStopsNothingElse() = runTest {
+        val inbox = File(t.root, "Inbox").also { it.mkdirs() }
+        File(inbox, "Broken.drafttalk").writeText("not a zip")
+        File(inbox, "Paper.m4b").writeText("audio")
+        File(inbox, "Paper.narration.txt").writeText("One.")
+        val error = runCatching { t.store.importInbox(inbox.listFiles()!!.toList(), 1.0) }.exceptionOrNull()
+        assertEquals(listOf("Paper"), t.library.books.map { it.title })
+        assertTrue(error?.message.orEmpty(), error?.message.orEmpty().contains("Broken.drafttalk"))
+        // kept for the user, but not tried again on every return to the app
+        assertEquals(listOf("Broken.drafttalk.unreadable"), inbox.list()!!.toList())
+    }
+
     @Test fun inboxMovesSameStemPdfIntoBook() = runTest {
         val inbox = File(t.root, "Inbox").also { it.mkdirs() }
         File(inbox, "Paper.m4b").writeText("audio")

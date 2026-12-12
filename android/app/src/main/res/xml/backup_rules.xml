@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only the settings go into Android's backup and device-to-device transfer. The books (audio, the text
+  of papers that may be unpublished) are larger than the backup allows and travel by sync or as
+  .drafttalk files; the library file without its book folders would restore as broken books; the sync
+  password is sealed with a key that never leaves this device, so it could not be read after a restore.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="settings.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="settings.xml" />
+    </device-transfer>
+</data-extraction-rules>

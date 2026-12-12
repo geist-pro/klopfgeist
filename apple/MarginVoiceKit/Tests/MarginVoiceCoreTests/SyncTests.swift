@@ -113,6 +113,20 @@ struct BookPackageTests {
     for ok in ["book.m4b", "comment-1A2B.m4a", "My Paper (final).m4b"] { #expect(throws: Never.self) { try BookPackage.checkFileName(ok) } }
   }
 
+  /// An id that is not a UUID or a date that does not parse: the item is unreadable, not taken with a made-up
+  /// id (a new one on every sync, so a copy each time) and not a reason to stop the whole sync.
+  @Test func idsAndDatesAreChecked() throws {
+    let good = #"{"createdAt":"2026-10-29T10:00:00.000Z","id":"6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A6B","kind":"comment","mediaTime":1,"updatedAt":"2026-10-29T10:00:00Z"}"#
+    #expect(throws: Never.self) { try BookPackage.decodeComment(Data(good.utf8)) }
+    let badID = good.replacingOccurrences(of: "6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A6B", with: "A")
+    #expect(throws: BookPackage.PackageError.self) { try BookPackage.decodeComment(Data(badID.utf8)) }
+    let badDate = good.replacingOccurrences(of: "2026-10-29T10:00:00Z", with: "yesterday")
+    #expect(throws: BookPackage.PackageError.self) { try BookPackage.decodeComment(Data(badDate.utf8)) }
+    var b = book
+    b.addedAt = "29.10.2026"
+    #expect(throws: BookPackage.PackageError.self) { try BookPackage.decodeBook(try BookPackage.encode(b)) }
+  }
+
   @Test func newerFormatIsRefused() throws {
     var b = book
     b.format = 2
@@ -313,9 +327,12 @@ struct SyncEngineTests {
       title: "Cuddle-fish", updatedAt: updatedAt)
   }
 
+  /// A comment id is a UUID; the tests name comments by one hex digit.
+  func cid(_ label: String) -> String { "00000000-0000-4000-8000-00000000000\(label)" }
+
   func comment(_ id: String, _ transcript: String) -> PackagedComment {
     PackagedComment(
-      audioFile: "comment-\(id).m4a", createdAt: "2026-10-29T10:01:00.000Z", id: id, kind: "comment", mediaTime: 12,
+      audioFile: "comment-\(id).m4a", createdAt: "2026-10-29T10:01:00.000Z", id: cid(id), kind: "comment", mediaTime: 12,
       transcript: transcript, transcriptStatus: "done", updatedAt: "2026-10-29T10:01:00.000Z")
   }
 
@@ -346,11 +363,11 @@ struct SyncEngineTests {
     #expect(await phone.local.text("\(bookID)/comments/comment-A.m4a") == "VOICE")
     #expect(await phone.local.comments(bookID: bookID).first?.transcript == "the baseline is never tuned")
 
-    await phone.local.deleteComment(bookID: bookID, id: "A")
+    await phone.local.deleteComment(bookID: bookID, id: cid("A"))
     try await phone.local.add(comment("B", "question: why fish"), to: bookID, audio: "V2")
     try await phone.sync()
     try await pixel.sync()
-    #expect(await pixel.local.comments(bookID: bookID).map(\.id) == ["B"])
+    #expect(await pixel.local.comments(bookID: bookID).map(\.id) == [cid("B")])
     #expect(await !store.has("Books/\(bookID)/comments/comment-A.m4a"))
 
     // nothing changed: nothing is read again
@@ -404,6 +421,96 @@ struct SyncEngineTests {
     #expect(await a.local.books().count == 1)
   }
 
+  /// The comments folder went missing in the store (moved or cleared on the server, or the book was
+  /// deleted elsewhere and uploaded again from here). The comments this device holds are the only copies.
+  @Test func aMissingCommentsFolderLosesNoCommentInLaterSyncs() async throws {
+    let store = MemoryFolder()
+    let a = Device(store)
+    try await a.local.add(book(), audio: "AUDIO")
+    try await a.local.add(comment("A", "keep me"), to: bookID, audio: "VOICE")
+    try await a.sync()
+    await store.delete("Books/\(bookID)/comments")
+
+    try await a.local.add(comment("B", "a new one"), to: bookID, audio: "V2")
+    try await a.sync()
+    #expect(await store.has("Books/\(bookID)/comments/\(cid("A")).json"))
+
+    // the new comment brought the folder back: the old one is not "deleted in the store"
+    let report = try await a.sync()
+    #expect(report.deleted == 0)
+    #expect(await a.local.comments(bookID: bookID).map(\.id).sorted() == [cid("A"), cid("B")])
+  }
+
+  /// A comment uploaded without its recording (it could not be finished, or was lost) must not stop every
+  /// later sync on the other devices at the same place.
+  @Test func aRecordingMissingInTheStoreDoesNotStopTheSync() async throws {
+    let store = MemoryFolder()
+    let a = Device(store)
+    let b = Device(store)
+    try await a.local.add(book(), audio: "AUDIO")
+    try await a.local.add(comment("A", "lost voice"), to: bookID, audio: "VOICE")
+    try await a.local.add(comment("B", "fine"), to: bookID, audio: "V2")
+    try await a.sync()
+    await store.delete("Books/\(bookID)/comments/comment-A.m4a")
+
+    try await b.sync()
+    #expect(await b.local.comments(bookID: bookID).map(\.id).sorted() == [cid("A"), cid("B")])
+    #expect(await b.local.text("\(bookID)/comments/comment-B.m4a") == "V2")
+  }
+
+  /// A book whose audio is not (yet) in the store is skipped until it is, and stops nothing else.
+  @Test func aBookWithoutItsAudioInTheStoreWaits() async throws {
+    let store = MemoryFolder()
+    let a = Device(store)
+    let b = Device(store)
+    try await a.local.add(book(), audio: "AUDIO")
+    try await a.sync()
+    await store.delete("Books/\(bookID)/book.m4b")
+
+    let report = try await b.sync()
+    #expect(report.downloaded == 0)
+    #expect(await b.local.books().isEmpty)
+    // the device that has it does not take the gap for a deletion, and puts the audio back
+    #expect(try await a.sync().deleted == 0)
+    #expect(await a.local.books().count == 1)
+    try await a.local.add(book("2026-10-30T10:00:00.000Z", position: 5), audio: "AUDIO")
+    try await a.sync()
+    try await b.sync()
+    #expect(await b.local.books().count == 1)
+  }
+
+  /// An iCloud container still filling after a sign-in lists only some of the books. Most of the books known from
+  /// the last sync gone at once is a store that is not all there yet, not a deletion.
+  @Test func aStoreMissingMostBooksAtOnceDeletesNothing() async throws {
+    let store = MemoryFolder()
+    let a = Device(store)
+    let ids = ["6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A61", "6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A62", "6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A63", "6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A64"]
+    for id in ids {
+      var b = book()
+      b.id = id
+      try await a.local.add(b, audio: "AUDIO")
+    }
+    try await a.sync()
+    for id in ids.dropFirst() { await store.delete("Books/\(id)") }
+    #expect(try await a.sync().deleted == 0)
+    #expect(await a.local.books().count == 4)
+  }
+
+  /// One book deleted on another device is still a deletion.
+  @Test func oneBookGoneFromTheStoreIsDeleted() async throws {
+    let store = MemoryFolder()
+    let a = Device(store)
+    let ids = ["6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A61", "6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A62", "6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A63", "6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A64"]
+    for id in ids {
+      var b = book()
+      b.id = id
+      try await a.local.add(b, audio: "AUDIO")
+    }
+    try await a.sync()
+    await store.delete("Books/\(ids[0])")
+    #expect(try await a.sync().deleted == 1)
+  }
+
   @Test func anUnreadableCommentIsNotADeletion() async throws {
     let store = MemoryFolder()
     let a = Device(store)
@@ -412,9 +519,9 @@ struct SyncEngineTests {
     try await a.local.add(comment("A", "keep me"), to: bookID, audio: "VOICE")
     try await a.sync()
     try await b.sync()
-    await store.put("Books/\(bookID)/comments/A.json", "not json")
+    await store.put("Books/\(bookID)/comments/\(cid("A")).json", "not json")
     try await b.sync()
-    #expect(await b.local.comments(bookID: bookID).map(\.id) == ["A"])
+    #expect(await b.local.comments(bookID: bookID).map(\.id) == [cid("A")])
   }
 
   @Test func deletedBookLeavesTheStoreAndOtherDevices() async throws {

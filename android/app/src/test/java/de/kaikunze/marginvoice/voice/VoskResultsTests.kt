@@ -49,12 +49,14 @@ class VoskResultsTests {
         for (word in listOf("stop", "continue", "bookmark", "[unk]", "please")) assertTrue(word, english.contains("\"$word\""))
         // phrases whose extra word the model hears instead of a command are left out; their one-word forms stay
         for (word in listOf("go on", "go back", "delete that", "bookmark that")) assertTrue(word, !english.contains("\"$word\""))
-        for (word in listOf("back", "rewind", "cancel", "discard", "mark", "bookmark this", "mark this")) assertTrue(word, english.contains("\"$word\""))
+        for (word in listOf("back", "rewind", "cancel", "discard", "bookmark this", "pause", "comment", "done", "play", "help")) assertTrue(word, english.contains("\"$word\""))
+        // everyday words that are no longer commands
+        for (word in listOf("mark", "mark this")) assertTrue(word, !english.contains("\"$word\""))
         // the other language's words would only be something to mishear ("mark" as "mal")
         for (word in listOf("weiter", "nochmal", "bitte")) assertTrue(word, !english.contains("\"$word\""))
 
         val german = VoskResults.grammar(VoiceCommand.Language.GERMAN)
-        for (word in listOf("stopp", "weiter", "zurück", "löschen", "[unk]", "bitte")) assertTrue(word, german.contains("\"$word\""))
+        for (word in listOf("stopp", "weiter", "zurück", "löschen", "kommentar", "fertig", "hilfe", "[unk]", "bitte")) assertTrue(word, german.contains("\"$word\""))
         assertTrue("umlauts are spelled out for the model", !german.contains("\"zuruck\""))
         assertTrue(!german.contains("\"continue\""))
         assertTrue("the German model does not know the word", !german.contains("zurückspulen"))

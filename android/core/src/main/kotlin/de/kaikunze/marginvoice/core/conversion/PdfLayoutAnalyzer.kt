@@ -112,6 +112,9 @@ object PdfLayoutAnalyzer {
                 }
                 inFrontMatter = false
             }
+            // a line that only says "References" ends the document whatever its style (plain-text prints have no
+            // heading fonts, Mac runs 2026-11-29)
+            if (line.text.length < 40 && TextCleanup.isReferencesHeading(TextCleanup.cleanHeading(line.text))) return false
             // headings
             val level = headingLevel(line, body, if (index < lines.size) lines[index] else null)
             if (level != null) {

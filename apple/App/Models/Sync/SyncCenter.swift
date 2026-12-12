@@ -3,6 +3,9 @@ import Foundation
 import Observation
 import SwiftData
 import os
+#if canImport(UIKit)
+  import UIKit
+#endif
 
 /// Keeps books and comments in step with the other devices: through iCloud Drive
 /// between Apple devices, and through a WebDAV folder (Nextcloud) that the Android
@@ -28,6 +31,9 @@ final class SyncCenter {
 
   @ObservationIgnored private var local: SwiftDataSyncLocal?
   @ObservationIgnored private var pending: Task<Void, Never>?
+  @ObservationIgnored private var stamping: Task<Void, Never>?
+  /// A sync was asked for while one was running.
+  @ObservationIgnored private var syncAgain = false
   @ObservationIgnored private var saves: NSObjectProtocol?
   private var account: String { "\(user)@\(server)" }
 
@@ -56,21 +62,66 @@ final class SyncCenter {
   }
 
   /// A library change: note when it happened, sync once things are quiet (playback saves the position often).
+  /// Stamping hashes every book and comment, so it runs at most every 10 s, not after every position save.
   func libraryChanged() {
     guard !isSyncing, iCloudEnabled || webDAVEnabled else { return }
-    local?.stampAll()
+    if stamping == nil {
+      stamping = Task {
+        try? await Task.sleep(for: .seconds(10))
+        stamping = nil
+        local?.stampAll()
+      }
+    }
     syncSoon(after: .seconds(30))
   }
 
+  /// Asks for a sync after `delay`. A newer request replaces one that is still waiting, never the sync that
+  /// is running (leaving and returning to the app ask every time, and cut an upload short with a
+  /// "cancelled" error); that one is followed by one more sync, since the library may have changed after it began.
   func syncSoon(after delay: Duration = .zero) {
     guard iCloudEnabled || webDAVEnabled else { return }
     pending?.cancel()
     pending = Task {
       try? await Task.sleep(for: delay)
       guard !Task.isCancelled else { return }
-      await sync()
+      // from here on cancelling `pending` no longer reaches the sync
+      Task { await self.sync() }
     }
   }
+
+  #if os(iOS)
+    /// The app goes to the background: hands this device's changes over now, in time iOS grants for it.
+    /// Without asking for that time, iOS suspended the app seconds later, in the middle of an upload.
+    func syncLeavingApp() {
+      guard iCloudEnabled || webDAVEnabled, local != nil else { return }
+      pending?.cancel()
+      let grant = BackgroundGrant()
+      let work = Task {
+        // one that is running already is waited for, then this device's latest changes go with a new one
+        while isSyncing { try? await Task.sleep(for: .milliseconds(200)) }
+        if !Task.isCancelled { await sync() }
+        grant.end()
+      }
+      grant.begin { work.cancel() }
+    }
+
+    @MainActor private final class BackgroundGrant {
+      private var id = UIBackgroundTaskIdentifier.invalid
+      func begin(expired: @escaping @MainActor () -> Void) {
+        id = UIApplication.shared.beginBackgroundTask(withName: "Sync") { [weak self] in
+          MainActor.assumeIsolated {
+            expired()
+            self?.end()
+          }
+        }
+      }
+      func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+      }
+    }
+  #endif
 
   /// Sets the WebDAV account; an empty password keeps the stored one. Turns WebDAV on and syncs.
   func configureWebDAV(server: String, user: String, password: String) {
@@ -84,7 +135,10 @@ final class SyncCenter {
     self.user = user
     defaults.set(server, forKey: "sync.server")
     defaults.set(user, forKey: "sync.user")
-    if !password.isEmpty { SyncKeychain.setPassword(password, for: account) }
+    if !password.isEmpty, !SyncKeychain.setPassword(password, for: account) {
+      error = "The app password could not be stored in the Keychain. Enter it again."
+      return
+    }
     webDAVEnabled = true
     syncSoon()
   }
@@ -92,9 +146,20 @@ final class SyncCenter {
   private func stateURL(_ name: String) -> URL { Self.support.appendingPathComponent("sync-state-\(name).json") }
 
   func sync() async {
-    guard let local, !isSyncing else { return }
+    guard let local else { return }
+    guard !isSyncing else {
+      syncAgain = true
+      return
+    }
     isSyncing = true
-    defer { isSyncing = false }
+    syncAgain = false
+    defer {
+      isSyncing = false
+      if syncAgain {
+        syncAgain = false
+        syncSoon()
+      }
+    }
     var errors: [String] = []
     var summary: [String] = []
     local.stampAll()

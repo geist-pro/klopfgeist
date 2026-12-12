@@ -34,6 +34,7 @@ public final class AppleAudioCapture: AudioCapture {
   public init(host: AudioEngineHost) {
     self.host = host
     host.onConfigurationChange = { [weak self] in self?.engineConfigurationChanged() }
+    recorder.onWriteFailed = { [weak self] why in Task { @MainActor in self?.onEvent?(.recordingFailed(why)) } }
     #if os(iOS)
       observers.append(
         NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
@@ -118,7 +119,15 @@ public final class AppleAudioCapture: AudioCapture {
       // book on the phone speaker when AirPods connect, so it goes too.
       if host.voiceProcessingEnabled { host.setVoiceProcessing(false) }
       if plan.session == .playback {
-        try SystemAudioSession.configureForPlayback(mixWithOthers: plan.mixWithOthers)
+        // The category change is refused while another app has the audio ("insufficient priority";
+        // field trace, iPad, 2026-12: 42 times). Letting go of the microphone must not depend on it:
+        // thrown from here, the input stayed attached and the session reported a failed microphone
+        // and asked again on every route change. The book plays in the category that is left as well.
+        do {
+          try SystemAudioSession.configureForPlayback(mixWithOthers: plan.mixWithOthers)
+        } catch {
+          Self.log.notice("playback category not set while releasing the microphone: \(error.localizedDescription)")
+        }
         // an engine that once had the microphone would record whenever the book plays
         host.releaseInput()
       }
@@ -228,13 +237,17 @@ public final class AppleAudioCapture: AudioCapture {
       return
     }
     do {
-      try await listener.start(locale: language.locale, inputFormat: format) { [weak self] hypothesis, epoch in
-        Task { @MainActor in
-          // words timed before the microphone restarted are on a timeline that no longer exists
-          guard let self, epoch == self.listener.epoch else { return }
-          self.onEvent?(.hypothesis(hypothesis))
-        }
-      }
+      try await listener.start(
+        locale: language.locale, inputFormat: format,
+        onResult: { [weak self] hypothesis, epoch in
+          Task { @MainActor in
+            // words timed before the microphone restarted are on a timeline that no longer exists
+            guard let self, epoch == self.listener.epoch else { return }
+            self.onEvent?(.hypothesis(hypothesis))
+          }
+        },
+        // the session tries again, as after a microphone that failed to start
+        onEnded: { [weak self] why in Task { @MainActor in self?.onEvent?(.failed(why)) } })
       recognizerLanguage = language
       recognizerError = nil
     } catch {

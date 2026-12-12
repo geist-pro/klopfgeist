@@ -1,5 +1,5 @@
 {
- "description": "AudioPlan.make conformance: needs + route (+ echoCancellationAllowed, default true) → plan. Run by both cores.",
+ "description": "AudioPlan.make conformance: needs + route (+ echoCancellationAllowed, default true) → plan. A route may say `headsetMicrophoneHighQuality` (default false): the connected headset can record in high quality. Run by both cores.",
  "cases": [
   {
    "name": "no book: nothing is set up",
@@ -443,6 +443,94 @@
     "mixWithOthers": false,
     "capture": true,
     "recognize": true,
+    "echoCancellation": false,
+    "allowHeadsetCallMicrophone": false,
+    "bookAudible": false
+   }
+  },
+  {
+   "name": "AirPods that record in high quality: their microphone is allowed, the book stays in full quality",
+   "why": "Field trace and system log (iPad, AirPods Pro 2, 2026-11-27): with only the high-quality option, iPadOS routed the input to the AirPods for a moment and then turned Bluetooth recording off itself; the iPad microphone listened while the book played in the AirPods. With HFP allowed as well, high quality is used and HFP only as the fallback a high-quality headset never needs.",
+   "needs": {
+    "bookOpen": true,
+    "hasPlayed": true,
+    "voiceCommands": true,
+    "listeningPaused": false,
+    "recording": false,
+    "microphonePermission": true,
+    "useHeadsetMicrophone": false
+   },
+   "route": {
+    "outputs": [
+     "bluetoothA2DP"
+    ],
+    "input": "builtInMic",
+    "headsetMicrophoneAvailable": true,
+    "headsetMicrophoneHighQuality": true
+   },
+   "plan": {
+    "session": "playAndRecord",
+    "mixWithOthers": false,
+    "capture": true,
+    "recognize": true,
+    "echoCancellation": false,
+    "allowHeadsetCallMicrophone": true,
+    "bookAudible": false
+   }
+  },
+  {
+   "name": "a headset without high-quality recording: its call microphone stays off unless chosen",
+   "needs": {
+    "bookOpen": true,
+    "hasPlayed": true,
+    "voiceCommands": true,
+    "listeningPaused": false,
+    "recording": false,
+    "microphonePermission": true,
+    "useHeadsetMicrophone": false
+   },
+   "route": {
+    "outputs": [
+     "bluetoothA2DP"
+    ],
+    "input": "builtInMic",
+    "headsetMicrophoneAvailable": true,
+    "headsetMicrophoneHighQuality": false
+   },
+   "plan": {
+    "session": "playAndRecord",
+    "mixWithOthers": false,
+    "capture": true,
+    "recognize": true,
+    "echoCancellation": false,
+    "allowHeadsetCallMicrophone": false,
+    "bookAudible": false
+   }
+  },
+  {
+   "name": "high quality says nothing while the microphone is off",
+   "needs": {
+    "bookOpen": true,
+    "hasPlayed": true,
+    "voiceCommands": false,
+    "listeningPaused": false,
+    "recording": false,
+    "microphonePermission": true,
+    "useHeadsetMicrophone": false
+   },
+   "route": {
+    "outputs": [
+     "bluetoothA2DP"
+    ],
+    "input": "builtInMic",
+    "headsetMicrophoneAvailable": true,
+    "headsetMicrophoneHighQuality": true
+   },
+   "plan": {
+    "session": "playback",
+    "mixWithOthers": false,
+    "capture": false,
+    "recognize": false,
     "echoCancellation": false,
     "allowHeadsetCallMicrophone": false,
     "bookAudible": false

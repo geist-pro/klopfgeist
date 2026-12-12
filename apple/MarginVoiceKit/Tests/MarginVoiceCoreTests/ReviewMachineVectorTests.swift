@@ -9,7 +9,12 @@ struct ReviewMachineVectorTests {
   struct Case: Decodable, Sendable, CustomTestStringConvertible {
     let name: String
     let steps: [Step]
+    let settings: VectorSettings?
     var testDescription: String { name }
+  }
+
+  struct VectorSettings: Decodable, Sendable {
+    let stopStartsComment: Bool?
   }
 
   struct Step: Decodable, Sendable {
@@ -30,6 +35,7 @@ struct ReviewMachineVectorTests {
   @Test(arguments: cases)
   func conformsTo(_ c: Case) throws {
     var machine = ReviewMachine()
+    if let on = c.settings?.stopStartsComment { machine.settings.stopStartsComment = on }
     for (i, step) in c.steps.enumerated() {
       let parts = step.do.split(separator: ":").map(String.init)
       let argument = parts.count > 1 ? parts[1] : ""
@@ -73,11 +79,13 @@ struct ReviewMachineVectorTests {
     case .beep(let e): "beep:\(e)"
     case .startRecording(let a): "startRecording:\(number(a))"
     case .finishRecording(let save): "finishRecording:\(save)"
+    case .finishRecordingIfSpoken: "finishRecordingIfSpoken"
     case .addBookmark(let t): "addBookmark:\(number(t))"
     case .closeBookmark(let t): "closeBookmark:\(number(t))"
     case .setRate(let r): "setRate:\(number(r))"
     case .restartSentence: "restartSentence"
     case .announce(let s): "announce:\(s)"
+    case .announceHelp: "announceHelp"
     }
   }
 }

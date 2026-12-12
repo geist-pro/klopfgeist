@@ -28,11 +28,14 @@ public struct RouteDescription: Sendable, Equatable {
   public var input: Input?
   /// The selectable inputs (not only the one in use).
   public var availableInputs: [PortKind]
+  /// One of them can record in high quality over Bluetooth.
+  public var highQualityInputAvailable: Bool
 
-  public init(outputs: [PortKind], input: Input?, availableInputs: [PortKind] = []) {
+  public init(outputs: [PortKind], input: Input?, availableInputs: [PortKind] = [], highQualityInputAvailable: Bool = false) {
     self.outputs = outputs
     self.input = input
     self.availableInputs = availableInputs
+    self.highQualityInputAvailable = highQualityInputAvailable
   }
 }
 
@@ -42,7 +45,9 @@ public enum AudioRouteMapping {
       outputs: d.outputs.map(port),
       input: d.input.map(inputPort),
       // AirPods, a headset or a car microphone is connected and selectable
-      headsetMicrophoneAvailable: d.availableInputs.contains { $0 != .builtInMic })
+      headsetMicrophoneAvailable: d.availableInputs.contains { $0 != .builtInMic },
+      // supported by a selectable input, or already on in the one in use
+      headsetMicrophoneHighQuality: d.highQualityInputAvailable || d.input?.highQualityRecording == true)
   }
 
   static func port(_ kind: RouteDescription.PortKind) -> AudioRoute.Port {

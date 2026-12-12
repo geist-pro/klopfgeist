@@ -66,6 +66,18 @@ class BookFilesTests {
         assertEquals(Language.ENGLISH, Language.detect("The results show that the robot cleans the wall faster than before."))
     }
 
+    /** The Swift core read a German proposal under English titles as English (Mac, 2026-11-29): the language is what most of the text is in. */
+    @Test fun aGermanTextWithEnglishTitlesIsGerman() {
+        val titles = "Project initiative: Collaboration in Human–AI Engineering.\n\n" +
+            "AI-Augmented Quality Engineering – The Best of Both Worlds: AI Speed and High-Quality Engineering, Human Engineers Inside.\n\n"
+        val body = ("Niedersachsens international ausgerichtete Industrie ist in hohem Maße von leistungsfähigen " +
+            "Engineering-Prozessen abhängig. Die Projektinitiative verbindet Forschung und Anwendung, damit " +
+            "Unternehmen neue Werkzeuge früh und mit überschaubarem Risiko erproben können.\n").repeat(12)
+        assertEquals(Language.GERMAN, Language.detect(titles + body))
+        val english = "The participants reported that the ambient feedback reduced their perceived effort compared to the baseline. ".repeat(20)
+        assertEquals(Language.ENGLISH, Language.detect("Kopfhaltung und Lesen: eine Studie.\n\n$english"))
+    }
+
     @Test fun chapterAtTime() {
         val chapters = listOf(ChapterMark("A", 0.0, 10.0), ChapterMark("B", 10.0, 20.0))
         assertEquals(0, chapters.indexAt(5.0))

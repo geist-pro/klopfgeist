@@ -1,8 +1,8 @@
 {
- "description": "ReviewMachine conformance. Each step feeds one event (`do`) at media time `time`, playback `rate` and wall clock `now`; `effects` (when given) are the exact effects, `state` (when given) is the state afterwards: paused | playing | recording. Numbers in effects are printed without trailing zeros. Run by both cores.",
+ "description": "ReviewMachine conformance. Each step feeds one event (`do`) at media time `time`, playback `rate` and wall clock `now`; `effects` (when given) are the exact effects, `state` (when given) is the state afterwards: paused | playing | recording. Numbers in effects are printed without trailing zeros. A case may set `settings` (stopStartsComment). Run by both cores.",
  "cases": [
   {
-   "name": "stop, comment, continue",
+   "name": "comment, speak, continue",
    "steps": [
     {
      "do": "setPlaying:true",
@@ -11,7 +11,7 @@
      "now": 0
     },
     {
-     "do": "command:stop",
+     "do": "command:comment",
      "time": 100,
      "rate": 1.3,
      "now": 1,
@@ -121,7 +121,7 @@
      "now": 0
     },
     {
-     "do": "command:stop",
+     "do": "command:comment",
      "time": 100,
      "rate": 1.0,
      "now": 1,
@@ -223,7 +223,7 @@
      "now": 0
     },
     {
-     "do": "command:stop",
+     "do": "command:comment",
      "time": 100,
      "rate": 1.0,
      "now": 1,
@@ -270,7 +270,7 @@
      "now": 0
     },
     {
-     "do": "command:stop",
+     "do": "command:comment",
      "time": 100,
      "rate": 1.0,
      "now": 1,
@@ -309,7 +309,7 @@
      "now": 0
     },
     {
-     "do": "command:stop",
+     "do": "command:comment",
      "time": 100,
      "rate": 1.0,
      "now": 1,
@@ -331,7 +331,7 @@
      "state": "playing"
     },
     {
-     "do": "command:stop",
+     "do": "command:comment",
      "time": 120,
      "rate": 1.0,
      "now": 20,
@@ -422,7 +422,8 @@
    ]
   },
   {
-   "name": "stop, then mark: a bookmark instead of a comment",
+   "name": "a bookmark said during a comment keeps what was said and bookmarks",
+   "why": "“bookmark” used to throw the comment away; now the comment is kept when something was said before the command.",
    "steps": [
     {
      "do": "setPlaying:true",
@@ -431,7 +432,7 @@
      "now": 0
     },
     {
-     "do": "command:stop",
+     "do": "command:comment",
      "time": 10,
      "rate": 1.0,
      "now": 1,
@@ -443,7 +444,7 @@
      "rate": 1.0,
      "now": 3,
      "effects": [
-      "finishRecording:false",
+      "finishRecordingIfSpoken",
       "addBookmark:8.5",
       "beep:bookmark",
       "seekToSentence:8",
@@ -523,6 +524,234 @@
       "play"
      ],
      "state": "playing"
+    }
+   ]
+  },
+  {
+   "name": "stop pauses and nothing more",
+   "steps": [
+    {
+     "do": "setPlaying:true",
+     "time": 0,
+     "rate": 1.0,
+     "now": 0
+    },
+    {
+     "do": "command:stop",
+     "time": 100,
+     "rate": 1.0,
+     "now": 1,
+     "effects": [
+      "pause"
+     ],
+     "state": "paused"
+    },
+    {
+     "do": "command:stop",
+     "time": 100,
+     "rate": 1.0,
+     "now": 2,
+     "effects": [],
+     "state": "paused"
+    },
+    {
+     "do": "command:resume",
+     "time": 100,
+     "rate": 1.0,
+     "now": 3,
+     "effects": [
+      "play"
+     ],
+     "state": "playing"
+    },
+    {
+     "do": "command:play",
+     "time": 100,
+     "rate": 1.0,
+     "now": 4,
+     "effects": [],
+     "state": "playing"
+    },
+    {
+     "do": "command:pause",
+     "time": 101,
+     "rate": 1.0,
+     "now": 5,
+     "effects": [
+      "pause"
+     ],
+     "state": "paused"
+    }
+   ]
+  },
+  {
+   "name": "a comment can be started while paused",
+   "steps": [
+    {
+     "do": "command:comment",
+     "time": 50,
+     "rate": 1.0,
+     "now": 1,
+     "effects": [
+      "pause",
+      "beep:recordStart",
+      "startRecording:50"
+     ],
+     "state": "recording"
+    },
+    {
+     "do": "command:resume",
+     "time": 50,
+     "rate": 1.0,
+     "now": 5,
+     "effects": [
+      "finishRecording:true",
+      "beep:recordSaved",
+      "seekToSentence:48",
+      "play"
+     ],
+     "state": "playing"
+    }
+   ]
+  },
+  {
+   "name": "done saves the comment and stays paused",
+   "steps": [
+    {
+     "do": "setPlaying:true",
+     "time": 0,
+     "rate": 1.0,
+     "now": 0
+    },
+    {
+     "do": "command:comment",
+     "time": 100,
+     "rate": 1.0,
+     "now": 1,
+     "state": "recording"
+    },
+    {
+     "do": "command:done",
+     "time": 100,
+     "rate": 1.0,
+     "now": 6,
+     "effects": [
+      "finishRecording:true",
+      "beep:recordSaved",
+      "seekToSentence:98"
+     ],
+     "state": "paused"
+    }
+   ]
+  },
+  {
+   "name": "play plays a paused book but is not a command in a comment",
+   "steps": [
+    {
+     "do": "command:play",
+     "time": 10,
+     "rate": 1.0,
+     "now": 1,
+     "effects": [
+      "play"
+     ],
+     "state": "playing"
+    },
+    {
+     "do": "command:comment",
+     "time": 20,
+     "rate": 1.0,
+     "now": 2,
+     "state": "recording"
+    },
+    {
+     "do": "command:play",
+     "time": 20,
+     "rate": 1.0,
+     "now": 4,
+     "effects": [],
+     "state": "recording"
+    }
+   ]
+  },
+  {
+   "name": "help pauses the book and says what can be said",
+   "steps": [
+    {
+     "do": "setPlaying:true",
+     "time": 0,
+     "rate": 1.0,
+     "now": 0
+    },
+    {
+     "do": "command:help",
+     "time": 30,
+     "rate": 1.0,
+     "now": 1,
+     "effects": [
+      "pause",
+      "announceHelp"
+     ],
+     "state": "paused"
+    },
+    {
+     "do": "command:help",
+     "time": 30,
+     "rate": 1.0,
+     "now": 2,
+     "effects": [
+      "announceHelp"
+     ],
+     "state": "paused"
+    }
+   ]
+  },
+  {
+   "name": "with stopStartsComment, stop starts a comment as it used to and pause still pauses",
+   "settings": {
+    "stopStartsComment": true
+   },
+   "steps": [
+    {
+     "do": "setPlaying:true",
+     "time": 0,
+     "rate": 1.0,
+     "now": 0
+    },
+    {
+     "do": "command:stop",
+     "time": 100,
+     "rate": 1.0,
+     "now": 1,
+     "effects": [
+      "pause",
+      "beep:recordStart",
+      "startRecording:98.5"
+     ],
+     "state": "recording"
+    },
+    {
+     "do": "command:resume",
+     "time": 100,
+     "rate": 1.0,
+     "now": 4,
+     "effects": [
+      "finishRecording:true",
+      "beep:recordSaved",
+      "seekToSentence:98",
+      "play"
+     ],
+     "state": "playing"
+    },
+    {
+     "do": "command:pause",
+     "time": 110,
+     "rate": 1.0,
+     "now": 6,
+     "effects": [
+      "pause"
+     ],
+     "state": "paused"
     }
    ]
   }

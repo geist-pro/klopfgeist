@@ -25,11 +25,24 @@ extension VoiceCommand.Language {
   }
 
   /// English or German, whichever the text is closer to.
+  /// The language most of the text is in. `NLLanguageRecognizer` judges a long text by little more than
+  /// its start: a German proposal under English titles came out English with 99 % confidence (Mac,
+  /// 2026-11-29). So windows spread over the whole text are judged one by one and averaged.
   public static func detect(_ text: String) -> Self {
-    let recognizer = NLLanguageRecognizer()
-    recognizer.languageConstraints = [.english, .german]
-    recognizer.processString(String(text.prefix(6000)))
-    return recognizer.dominantLanguage == .german ? .german : .english
+    let chars = Array(text)
+    let window = 400
+    let count = min(12, max(1, chars.count / window))
+    let step = count > 1 ? (chars.count - window) / (count - 1) : 0
+    var german = 0.0
+    for i in 0..<count {
+      let start = i * step
+      let piece = String(chars[start..<min(chars.count, start + window)])
+      let recognizer = NLLanguageRecognizer()
+      recognizer.languageConstraints = [.english, .german]
+      recognizer.processString(piece)
+      german += recognizer.languageHypotheses(withMaximum: 2)[.german] ?? 0
+    }
+    return german / Double(count) > 0.5 ? .german : .english
   }
 }
 

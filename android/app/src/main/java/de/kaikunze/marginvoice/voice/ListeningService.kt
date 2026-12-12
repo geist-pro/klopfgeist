@@ -35,13 +35,29 @@ class ListeningService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Listening for voice commands")
-            .setContentText("Say “stop” to comment, “bookmark” to mark a passage")
+            .setContentText("Say “comment” to comment, “stop” to pause, “help” for more")
             .setContentIntent(open)
             .setOngoing(true)
             .setSilent(true)
             .build()
-        startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        try {
+            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } catch (e: RuntimeException) {
+            // The app left the screen between asking and now (ForegroundServiceStartNotAllowedException), or
+            // the permission went: without the service the microphone hears nothing anyway. Thrown, it ended the app.
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        inForeground = true
+        // stop() came before this: Android ends an app whose service stops before startForeground
+        if (stopRequested) stopSelf()
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        inForeground = false
+        stopRequested = false
+        super.onDestroy()
     }
 
     companion object {
@@ -56,13 +72,21 @@ class ListeningService : Service() {
             val state = ActivityManager.RunningAppProcessInfo()
             ActivityManager.getMyMemoryState(state)
             if (state.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return false
+            stopRequested = false
             return runCatching {
                 ContextCompat.startForegroundService(context, Intent(context, ListeningService::class.java))
             }.isSuccess
         }
 
         fun stop(context: Context) {
+            // not yet in the foreground: it stops itself once it is
+            if (!inForeground) { stopRequested = true; return }
             context.stopService(Intent(context, ListeningService::class.java))
         }
+
+        /** startForeground has run (and onDestroy not yet). */
+        @Volatile private var inForeground = false
+        /** stop() came before startForeground. */
+        @Volatile private var stopRequested = false
     }
 }

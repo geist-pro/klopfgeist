@@ -1,6 +1,7 @@
 #if canImport(AVFAudio)
   import AVFAudio
   import Foundation
+  import MarginVoiceCore
 
   /// Renders a narration plan to an AAC `.m4a`, one sentence at a time, recording
   /// exact timing for every sentence. The voice is either one of the system's

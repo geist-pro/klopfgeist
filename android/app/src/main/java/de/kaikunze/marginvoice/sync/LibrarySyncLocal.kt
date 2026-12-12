@@ -38,7 +38,12 @@ class LibrarySyncLocal(
     private suspend fun book(id: String): Book? = withContext(main) { library.book(runCatching { UUID.fromString(id) }.getOrNull()) }
 
     override suspend fun books(): List<PackagedBook> {
-        val books = withContext(main) { library.books.toList() }
+        val books = withContext(main) {
+            // An unreadable library file leaves the library empty. Syncing that would read as
+            // "every book was deleted here" and delete them in the store and on the other devices.
+            library.loadError?.let { throw IllegalStateException("Not synced. $it") }
+            library.books.toList()
+        }
         val sources = withContext(Dispatchers.IO) { books.map { store.hasSource(it) } }
         return withContext(main) { books.zip(sources) { b, s -> b.packaged(s) } }
     }

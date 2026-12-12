@@ -38,7 +38,7 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(30.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(1.5)
         rig.hear(w("unclear", 0.6, 0.1), final = true)
         rig.pass(0.7)
@@ -73,7 +73,7 @@ class ReviewSessionTests {
         assertEquals("seek 26.9", rig.player.calls.last { it.startsWith("seek") })
     }
 
-    @Test fun stopCommentContinue() = runTest {
+    @Test fun commentSpeakContinue() = runTest {
         val rig = Rig(backgroundScope, Rig.airPods)
         rig.open()
         assertEquals(ListenState.Listening, rig.session.listenState)
@@ -81,7 +81,7 @@ class ReviewSessionTests {
         rig.pass(30.0)
         assertEquals("playing", rig.state)
 
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(0.5)
         assertEquals("recording", rig.state)
         assertFalse(rig.player.isPlaying)
@@ -102,13 +102,13 @@ class ReviewSessionTests {
         assertEquals(ReviewSession.Flash.Kind.COMMENT, rig.session.flash?.kind)
     }
 
-    @Test fun stopIsHeardWithoutTheEnergyDetector() = runTest {
+    @Test fun commentIsHeardWithoutTheEnergyDetector() = runTest {
         // A headset: no `Speech` event ever arrives. The old pipeline dropped the command silently.
         val rig = Rig(backgroundScope, Rig.airPods)
         rig.open()
         rig.session.togglePlay()
         rig.pass(10.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(0.5)
         assertEquals("recording", rig.state)
     }
@@ -119,7 +119,7 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(10.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(2.0)
         rig.hear(w("too", 1.6, 1.4), w("vague", 1.4, 1.0), w("continue", 0.45, 0.05))
         rig.pass(0.7)
@@ -132,7 +132,7 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(10.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(2.0)
         rig.hear(w("we", 0.9, 0.7), w("should", 0.7, 0.45), w("continue", 0.45, 0.05))
         rig.pass(1.0)
@@ -145,13 +145,106 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(10.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(2.0)
         rig.say("cancel")
         rig.pass(0.8)
         assertEquals("playing", rig.state)
         assertTrue(rig.book.comments.isEmpty())
         assertEquals(1, rig.book.discarded)
+    }
+
+    @Test fun stopOnlyPauses() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(10.0)
+        rig.say("stop")
+        rig.pass(0.8)
+        assertEquals("paused", rig.state)
+        assertFalse(rig.player.isPlaying)
+        assertNull(rig.capture.recording)
+        rig.pass(10.0)
+        assertTrue(rig.book.comments.isEmpty() && rig.book.discarded == 0)
+    }
+
+    @Test fun stopStartsACommentWhenTheSettingSaysSo() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods, settings = SessionSettings(stopStartsComment = true))
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(10.0)
+        rig.say("stop")
+        rig.pass(0.8)
+        assertEquals("recording", rig.state)
+    }
+
+    @Test fun doneSavesTheCommentAndTheBookStaysPaused() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(10.0)
+        rig.say("comment")
+        rig.pass(2.0)
+        rig.hear(w("axis", 1.6, 1.4), w("unlabeled", 1.4, 1.0), final = true)
+        rig.pass(0.7)
+        rig.say("done")
+        rig.pass(0.8)
+        assertEquals("paused", rig.state)
+        assertFalse(rig.player.isPlaying)
+        assertEquals(1, rig.book.comments.size)
+    }
+
+    @Test fun bookmarkAfterSpeakingKeepsTheComment() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(10.0)
+        rig.say("comment")
+        rig.pass(2.0)
+        rig.hear(w("check", 1.6, 1.4), w("this", 1.4, 1.0), final = true)
+        rig.pass(0.7)
+        rig.say("bookmark")
+        rig.pass(0.8)
+        assertEquals("playing", rig.state)
+        assertEquals(1, rig.book.comments.size)
+        assertEquals(1, rig.book.bookmarks.size)
+    }
+
+    @Test fun bookmarkRightAfterCommentIsOnlyABookmark() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(10.0)
+        rig.say("comment")
+        rig.pass(1.0)
+        rig.say("bookmark")
+        rig.pass(0.8)
+        assertEquals("playing", rig.state)
+        assertTrue(rig.book.comments.isEmpty())
+        assertEquals(1, rig.book.bookmarks.size)
+    }
+
+    @Test fun playSaidInACommentIsPartOfIt() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(10.0)
+        rig.say("comment")
+        rig.pass(2.0)
+        rig.say("play")
+        rig.pass(1.0)
+        assertEquals("recording", rig.state)
+    }
+
+    @Test fun helpPausesAndSaysTheCommands() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(10.0)
+        rig.say("help")
+        rig.pass(0.8)
+        assertEquals("paused", rig.state)
+        assertTrue(rig.player.calls.any { it.startsWith("say ") && it.contains("comment to record") })
     }
 
     // MARK: Headset buttons
@@ -178,7 +271,7 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(10.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(2.0)
         rig.remote.press(ReviewMachine.RemoteButton.PAUSE) // ear detection
         rig.pass(3.0)
@@ -211,7 +304,7 @@ class ReviewSessionTests {
         rig.pass(5.0)
         // the old app rebuilt it on the first Play, and a "stop" said in that second was lost
         assertEquals(1, rig.capture.captureRebuilds)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(0.5)
         assertEquals("recording", rig.state)
         assertEquals(1, rig.capture.captureRebuilds)
@@ -245,7 +338,7 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(2.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(1.0)
         val during = rig.capture.captureRebuilds
         rig.capture.route = Rig.airPods
@@ -291,7 +384,7 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(10.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(22.0)
         assertEquals("paused", rig.state)
         assertTrue(rig.book.comments.isEmpty())
@@ -304,7 +397,7 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(10.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(1.0)
         // the energy detector hears nothing on this headset: its silence only grows
         rig.capture.silence = 60.0
@@ -324,7 +417,7 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(10.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(2.0)
         rig.hear(w("note", 0.5, 0.1), final = true)
         rig.pass(2.0)
@@ -335,6 +428,24 @@ class ReviewSessionTests {
     }
 
     // MARK: Listening only while the book is in use
+
+    @Test fun aMicrophoneNobodyWantsIsNotRestarted() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(5.0)
+        rig.session.togglePlay()
+        rig.pass(1.0)
+        rig.capture.otherAudio = true
+        rig.capture.failsToApply = "The operation couldn’t be completed."
+        rig.pass(5.0)
+        assertTrue(rig.session.isListeningPaused)
+        // the adapter stopped the microphone before the session change failed
+        rig.capture.isRunning = false
+        val attempts = rig.capture.applyAttempts
+        rig.pass(60.0)
+        assertTrue("${rig.capture.applyAttempts - attempts} more attempts", rig.capture.applyAttempts - attempts <= 1)
+    }
 
     @Test fun aPausedBookStopsListeningAndPlayListensAgain() = runTest {
         val settings = SessionSettings(stopListeningAfter = 1)
@@ -360,6 +471,24 @@ class ReviewSessionTests {
         assertEquals(ListenState.Listening, rig.session.listenState)
     }
 
+    @Test fun continueEndsAButtonCommentStartedWhileListeningWasPaused() = runTest {
+        val settings = SessionSettings(stopListeningAfter = 1)
+        val rig = Rig(backgroundScope, Rig.airPods, settings)
+        rig.open()
+        rig.pass(61.0)
+        assertTrue(rig.session.isListeningPaused)
+        rig.session.commentButton()
+        rig.pass(1.5)
+        assertEquals("recording", rig.state)
+        assertEquals(true, rig.capture.lastPlan?.recognize)
+        rig.hear(w("this", 0.9, 0.7), w("is", 0.7, 0.6), w("unclear", 0.6, 0.1), final = true)
+        rig.pass(0.7)
+        rig.say("continue")
+        rig.pass(0.8)
+        assertEquals("playing", rig.state)
+        assertEquals(1, rig.book.comments.size)
+    }
+
     @Test fun voiceCommandsOffStillRecordsByButton() = runTest {
         val settings = SessionSettings(voiceCommandsEnabled = false)
         val rig = Rig(backgroundScope, settings = settings)
@@ -375,6 +504,24 @@ class ReviewSessionTests {
         assertEquals(1, rig.book.comments.size)
         // the microphone was only on for the comment
         assertEquals(false, rig.capture.lastPlan?.capture)
+    }
+
+    /** With voice commands off no recognizer runs, so no words are known; what the microphone heard decides. */
+    @Test fun theBookmarkButtonKeepsACommentSpokenWithVoiceCommandsOff() = runTest {
+        val rig = Rig(backgroundScope, settings = SessionSettings(voiceCommandsEnabled = false))
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(5.0)
+        rig.session.commentButton()
+        rig.pass(1.0)
+        rig.capture.onEvent?.invoke(CaptureEvent.Speech(true, rig.capture.micTime))
+        rig.pass(2.0)
+        rig.capture.onEvent?.invoke(CaptureEvent.Speech(false, rig.capture.micTime))
+        rig.pass(0.5)
+        rig.session.addBookmark()
+        rig.pass(0.5)
+        assertEquals(1, rig.book.comments.size)
+        assertEquals(1, rig.book.bookmarks.size)
     }
 
     @Test fun withoutPermissionTheBookStillPlays() = runTest {
@@ -454,6 +601,58 @@ class ReviewSessionTests {
         assertTrue(rig.logText.contains("Microphone stalled"))
     }
 
+    /**
+     * Another app took the audio: the microphone stops with it. Restarting it would take the audio focus
+     * back and stop that app; the end of the interruption brings it back.
+     */
+    @Test fun anInterruptedMicrophoneIsNotTakenBack() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(5.0)
+        val before = rig.capture.captureRebuilds
+        rig.player.onEvent?.invoke(PlayerEvent.InterruptionBegan)
+        repeat(100) {
+            rig.clock.time += 0.1
+            rig.session.tick()
+            rig.session.idle()
+        }
+        assertEquals(before, rig.capture.captureRebuilds)
+        rig.player.onEvent?.invoke(PlayerEvent.InterruptionEnded)
+        rig.session.idle()
+        assertEquals(before + 1, rig.capture.captureRebuilds)
+    }
+
+    /**
+     * The recording could not be written further (storage full): the comment ends then, with what was
+     * recorded, instead of the user talking on into nothing until they say "continue".
+     */
+    @Test fun aRecordingThatFailsEndsTheCommentAtOnce() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(5.0)
+        rig.say("comment")
+        rig.pass(3.0)
+        rig.capture.recordingError = "No space left"
+        rig.capture.onEvent?.invoke(CaptureEvent.RecordingFailed("No space left"))
+        rig.pass(0.5)
+        assertEquals("paused", rig.state)
+        assertEquals(1, rig.book.comments.size)
+        assertTrue(rig.session.errorMessage.orEmpty().contains("No space left"))
+    }
+
+    /** The book could not be played (a damaged file, the audio hardware refused): said, not just silence. */
+    @Test fun aPlaybackFailureIsShown() = runTest {
+        val rig = Rig(backgroundScope)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(1.0)
+        rig.player.onEvent?.invoke(PlayerEvent.Failed("The file is damaged"))
+        rig.pass(0.2)
+        assertTrue(rig.session.errorMessage.orEmpty().contains("The file is damaged"))
+    }
+
     // MARK: Bookkeeping
 
     @Test fun theTraceReplaysToTheSameDecisions() = runTest {
@@ -461,7 +660,7 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(10.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(2.0)
         rig.hear(w("we", 0.9, 0.7), w("should", 0.7, 0.45), w("continue", 0.45, 0.05))
         rig.pass(2.0)
@@ -469,11 +668,52 @@ class ReviewSessionTests {
         rig.pass(1.0)
 
         val recorded = rig.session.trace.events.mapNotNull { (it.kind as? TraceEvent.Kind.Outcome)?.text }
-        assertEquals(listOf("fire stop “stop”", "reject notIsolated “continue”", "fire resume “continue”"), recorded)
+        assertEquals(listOf("fire comment “comment”", "reject notIsolated “continue”", "fire resume “continue”"), recorded)
         // what a tester exports from Settings is enough to reproduce it
         val exported = TraceRecorder.parse(rig.session.trace.jsonLines())
         assertEquals(rig.session.trace.events.size, exported.size)
         assertEquals(recorded, TraceReplay.detectorOutcomes(exported))
+    }
+
+    /** The trace is written to disk all the time; a dictated comment (a review of an unpublished paper) is not its business. */
+    @Test fun theTraceKeepsCommandsButNotWhatWasDictated() = runTest {
+        val rig = Rig(backgroundScope, Rig.airPods)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(10.0)
+        rig.say("comment")
+        rig.pass(2.0)
+        rig.hear(w("the", 1.6, 1.4), w("baseline", 1.4, 1.0), w("is", 1.0, 0.9), w("untuned.", 0.9, 0.5), final = true)
+        rig.pass(1.0)
+        rig.say("continue")
+        rig.pass(1.0)
+
+        val lines = rig.session.trace.jsonLines()
+        assertFalse("baseline" in lines)
+        assertFalse("untuned" in lines)
+        val recorded = rig.session.trace.events.mapNotNull { (it.kind as? TraceEvent.Kind.Outcome)?.text }
+        assertEquals(listOf("fire comment “comment”", "fire resume “continue”"), recorded)
+        assertEquals(recorded, TraceReplay.detectorOutcomes(TraceRecorder.parse(lines)))
+    }
+
+    /** While "Up next" is spoken the user opens another book: that one stays, the next one does not take over. */
+    @Test fun aBookOpenedDuringUpNextStays() = runTest {
+        val rig = Rig(backgroundScope)
+        rig.open()
+        rig.session.togglePlay()
+        rig.pass(1.0)
+        val next = FakeBook()
+        val chosen = FakeBook()
+        rig.session.onBookFinished = {
+            rig.session.open(chosen)
+            next
+        }
+        rig.player.onEvent?.invoke(PlayerEvent.Finished)
+        // the session hands over in a coroutine of its own
+        repeat(50) { kotlinx.coroutines.yield() }
+        rig.pass(1.0)
+        assertTrue(rig.logText, "Finished" in rig.logText)
+        assertTrue(rig.session.book === chosen)
     }
 
     @Test fun aLibraryThatCannotBeWrittenIsReportedOnce() = runTest {
@@ -489,7 +729,7 @@ class ReviewSessionTests {
         rig.open()
         rig.session.togglePlay()
         rig.pass(10.0)
-        rig.say("stop")
+        rig.say("comment")
         rig.pass(3.0)
         rig.session.close()
         rig.session.idle()

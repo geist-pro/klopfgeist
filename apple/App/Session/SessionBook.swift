@@ -41,24 +41,30 @@ final class SessionBook: ReviewBook {
 
   // MARK: Recordings
 
-  func newRecordingURL() -> URL? {
+  func newRecordingURL(at anchor: Double) -> URL? {
     let dir = store.commentsURL(book)
     do {
       try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     } catch {
       return nil
     }
-    return dir.appendingPathComponent("comment-\(Int(Date().timeIntervalSince1970 * 1000)).m4a")
+    let url = dir.appendingPathComponent("comment-\(Int(Date().timeIntervalSince1970 * 1000)).m4a")
+    // where the comment belongs, for BookStore.recoverRecordings if the app ends before the comment is saved
+    try? BookStore.PendingRecording(mediaTime: anchor).write(for: url)
+    return url
   }
 
   func discardRecording(_ url: URL) {
     try? FileManager.default.removeItem(at: url)
+    BookStore.PendingRecording.remove(for: url)
   }
 
   // MARK: Comments and bookmarks
 
   func addComment(at time: Double, audio: URL, duration: Double) -> Bool {
-    add(kind: .comment, at: time, audioFile: audio.lastPathComponent, duration: duration).saved
+    let saved = add(kind: .comment, at: time, audioFile: audio.lastPathComponent, duration: duration).saved
+    if saved { BookStore.PendingRecording.remove(for: audio) }
+    return saved
   }
 
   func addBookmark(at time: Double) -> Bool {

@@ -31,6 +31,7 @@ enum SystemAudioSession {
       .allowBluetoothA2DP, .defaultToSpeaker, .allowAirPlay, .overrideMutedMicrophoneInterruption,
       .bluetoothHighQualityRecording,
     ]
+    // with the high-quality option, HFP is only the fallback for headsets without it
     if useHeadsetMicrophone { options.insert(.allowBluetoothHFP) }
     if mixWithOthers { options.insert(.mixWithOthers) }
     // setting the same category again still reconfigures the route; skip it
@@ -106,7 +107,8 @@ enum SystemAudioSession {
       input: route.inputs.first.map {
         RouteDescription.Input(kind($0.portType), highQualityRecording: $0.bluetoothMicrophoneExtension?.highQualityRecording.isEnabled == true)
       },
-      availableInputs: (session.availableInputs ?? []).map { kind($0.portType) })
+      availableInputs: (session.availableInputs ?? []).map { kind($0.portType) },
+      highQualityInputAvailable: (session.availableInputs ?? []).contains { $0.bluetoothMicrophoneExtension?.highQualityRecording.isSupported == true })
   }
 
   private static func kind(_ port: AVAudioSession.Port) -> RouteDescription.PortKind {

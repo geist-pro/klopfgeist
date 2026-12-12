@@ -125,6 +125,7 @@ class SessionHost(
         useHeadsetMicrophone = settings.useHeadsetMicrophone,
         reactionOffset = settings.reactionOffset,
         resumeRewind = settings.resumeRewind,
+        stopStartsComment = settings.stopStartsComment,
         endCommentOnSilence = settings.endCommentOnSilence,
         silenceTimeout = settings.silenceTimeout,
         stopListeningAfter = settings.stopListeningAfter.toInt(),
@@ -152,7 +153,8 @@ class SessionHost(
         val log = session.log
         if (log.firstOrNull()?.id != events.firstOrNull()?.id || log.size != events.size) {
             // newest first; what is new since the last look also goes to logcat (tools/device-audio-trace.sh)
-            for (entry in log.asReversed()) if (entry.id > lastLogged) Log.i(TAG, entry.text)
+            // debug builds only: the lines name the book ("Finished “…”")
+            if (de.kaikunze.marginvoice.BuildConfig.DEBUG) for (entry in log.asReversed()) if (entry.id > lastLogged) Log.i(TAG, entry.text)
             lastLogged = log.firstOrNull()?.id ?: lastLogged
             val now = seconds()
             val wall = Instant.now()

@@ -75,7 +75,7 @@ struct SettingsView: View {
           }
         case .appearance: SettingsForm { appearanceSection }
         case .sync: SettingsForm { syncSection }
-        case .commands: CommandListView()
+        case .commands: CommandListView(stopStartsComment: settings.stopStartsComment)
         case .troubleshooting:
           SettingsForm {
             troubleshootingSection
@@ -131,6 +131,7 @@ struct SettingsView: View {
           Text("Never").tag(0)
         }
       }
+      Toggle("“Stop” Starts a Comment", isOn: $settings.stopStartsComment)
       Picker("Command Language", selection: $settings.commandLanguage) {
         ForEach(VoiceCommand.Language.allCases, id: \.self) { Text($0.displayName).tag($0) }
       }
@@ -139,13 +140,13 @@ struct SettingsView: View {
         ForEach(CommentLanguage.allCases) { Text($0.displayName).tag($0) }
       }
       #if os(iOS)
-        NavigationLink("What You Can Say") { CommandListView() }
+        NavigationLink("What You Can Say") { CommandListView(stopStartsComment: settings.stopStartsComment) }
       #endif
     } header: {
       SettingsHeader("Voice")
     } footer: {
       SettingsFooter {
-        Text("Klopfgeist listens only while a book is open, and speech is recognized on this device. Say a command on its own, with a short pause before and after. A paused book stops listening after the time above\(backgroundNote); press Play or tap the status to listen again. Comments are transcribed in the book’s language unless you choose one, with names and terms from the text around them.").foregroundStyle(Theme.textSecondary)
+        Text("Klopfgeist listens only while a book is open, and speech is recognized on this device. Say a command on its own, with a short pause before and after. “Stop” and “pause” pause the book and “comment” records a comment; with “Stop” Starts a Comment on, “stop” records as in earlier versions. A paused book stops listening after the time above\(backgroundNote); press Play or tap the status to listen again. Comments are transcribed in the book’s language unless you choose one, with names and terms from the text around them.").foregroundStyle(Theme.textSecondary)
       }
     }
     .themedRows()
@@ -158,14 +159,14 @@ struct SettingsView: View {
       if settings.endCommentOnSilence {
         Stepper("After \(settings.silenceTimeout, specifier: "%.0f") s of silence", value: $settings.silenceTimeout, in: 3...20, step: 1)
       }
-      Stepper("Anchor \(settings.reactionOffset, specifier: "%.1f") s before “stop”", value: $settings.reactionOffset, in: 0...5, step: 0.5)
-      Stepper("Play on from \(settings.resumeRewind, specifier: "%.1f") s before “stop”", value: $settings.resumeRewind, in: 0...10, step: 0.5)
+      Stepper("Anchor \(settings.reactionOffset, specifier: "%.1f") s before “comment”", value: $settings.reactionOffset, in: 0...5, step: 0.5)
+      Stepper("Play on from \(settings.resumeRewind, specifier: "%.1f") s before “comment”", value: $settings.resumeRewind, in: 0...10, step: 0.5)
       Stepper("New books play at \(settings.defaultRate, specifier: "%.2g")×", value: $settings.defaultRate, in: 0.7...2.5, step: 0.1)
     } header: {
       SettingsHeader("Comments")
     } footer: {
       SettingsFooter {
-        Text("A comment ends when you say “continue” or “weiter”\(settings.endCommentOnSilence ? ", or after the pause above" : "") (or after 5 minutes). The anchor moves the comment back a little, to the passage you were reacting to. After the comment, the book plays on from shortly before you said “stop”, starting at the beginning of a sentence when one is close.").foregroundStyle(Theme.textSecondary)
+        Text("A comment ends when you say “continue” or “weiter” (saved, the book plays on), “done” or “fertig” (saved, the book stays paused), “bookmark” (saved, plus a bookmark) or “cancel”\(settings.endCommentOnSilence ? ", or after the pause above" : "") (or after 5 minutes). The anchor moves the comment back a little, to the passage you were reacting to. After the comment, the book plays on from shortly before you said “comment”, starting at the beginning of a sentence when one is close.").foregroundStyle(Theme.textSecondary)
       }
     }
     .themedRows()
@@ -271,6 +272,12 @@ struct SettingsView: View {
           #endif
         SecureField(sync.hasPassword ? "App Password (saved)" : "App Password", text: $password)
           .textContentType(.password)
+        if server.lowercased().hasPrefix("http://") {
+          // only a server on the local network can be reached this way; the password then travels unencrypted
+          Text("This address is not encrypted: the app password would cross the network in plain text. Use https if the server offers it.")
+            .font(.footnote)
+            .foregroundStyle(Theme.warning)
+        }
       }
       HStack {
         if sync.isSyncing {
@@ -443,20 +450,34 @@ private struct CommandRow: View {
 }
 
 private struct CommandListView: View {
+  let stopStartsComment: Bool
+
   var body: some View {
     Form {
       Section {
-          CommandRow(say: "stop / Stopp", does: "Pause, beep, and record a comment")
-        CommandRow(say: "continue / weiter", does: "Save the comment and play on")
-        CommandRow(say: "cancel / verwerfen", does: "Discard the comment you're recording")
+        CommandRow(say: stopStartsComment ? "pause / Pause" : "stop, pause / Stopp, Pause", does: "Pause the book")
+        CommandRow(say: stopStartsComment ? "stop, comment, note / Stopp, Kommentar, Notiz" : "comment, note / Kommentar, Notiz", does: "Pause, beep, and record a comment (also while paused)")
+        CommandRow(say: "continue, play / weiter, abspielen", does: "Play the book")
         CommandRow(say: "back / zurück", does: "Back 15 s (say twice for 30 s)")
-        CommandRow(say: "again / nochmal", does: "Repeat the current sentence")
+        CommandRow(say: "repeat, again / nochmal, wiederholen", does: "Repeat the current sentence")
         CommandRow(say: "bookmark / Lesezeichen", does: "Mark the sentence you just heard. Say it again within two minutes to mark the whole passage.")
         CommandRow(say: "faster, slower / schneller, langsamer", does: "Change speed")
+        CommandRow(say: "help / Hilfe", does: "Pause and hear what you can say")
+        CommandRow(say: "Next-track button", does: "Start a comment (AirPods, steering wheel)")
+      } header: {
+        SettingsHeader("While Listening")
+      }
+      .themedRows()
+      Section {
+        CommandRow(say: "continue / weiter", does: "Save the comment and play on")
+        CommandRow(say: "done / fertig", does: "Save the comment and stay paused")
+        CommandRow(say: "bookmark / Lesezeichen", does: "Save what you said (if anything) and bookmark where the comment began")
+        CommandRow(say: "cancel / verwerfen", does: "Discard the comment you're recording")
         CommandRow(
           say: "weakness / Schwäche, strength / Stärke, question / Frage, minor / Kleinigkeit, summary / Zusammenfassung",
           does: "Say one as the first word of a comment to sort it into the review draft (Export › Review draft).")
-        CommandRow(say: "Next-track button", does: "Start a comment (AirPods, steering wheel)")
+      } header: {
+        SettingsHeader("In a Comment")
       } footer: {
         SettingsFooter {
           Text("Say a command on its own, with a short pause before and after. English and German both work.").foregroundStyle(Theme.textSecondary)

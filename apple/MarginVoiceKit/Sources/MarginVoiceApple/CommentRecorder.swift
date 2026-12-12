@@ -5,6 +5,9 @@ import AVFoundation
 final class CommentRecorder: @unchecked Sendable {
   private let lock = NSLock()
   private var file: AVAudioFile?
+  /// The same audio as PCM, readable after a crash (`RecordingRecovery`).
+  private var journal: AVAudioFile?
+  private var journalURL: URL?
   private var frames: AVAudioFramePosition = 0
   private var sampleRate: Double = 48_000
   private var failure: Error?
@@ -12,17 +15,26 @@ final class CommentRecorder: @unchecked Sendable {
   private var converter: AVAudioConverter?
 
   var isRecording: Bool { lock.withLock { file != nil } }
+  /// Writing failed mid-comment; called on the audio thread, once per recording.
+  var onWriteFailed: (@Sendable (String) -> Void)?
+
+  static func settings(sampleRate: Double) -> [String: Any] {
+    [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64_000]
+  }
 
   func start(url: URL, inputFormat: AVAudioFormat) throws {
-    let settings: [String: Any] = [
-      AVFormatIDKey: kAudioFormatMPEG4AAC,
-      AVSampleRateKey: inputFormat.sampleRate,
-      AVNumberOfChannelsKey: 1,
-      AVEncoderBitRateKey: 64_000,
+    let f = try AVAudioFile(forWriting: url, settings: Self.settings(sampleRate: inputFormat.sampleRate), commonFormat: .pcmFormatFloat32, interleaved: false)
+    let journalURL = RecordingRecovery.journalURL(for: url)
+    let pcm: [String: Any] = [
+      AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: inputFormat.sampleRate, AVNumberOfChannelsKey: 1,
+      AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
     ]
-    let f = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+    // without a journal the recording still works, it just cannot be recovered after a crash
+    let j = try? AVAudioFile(forWriting: journalURL, settings: pcm, commonFormat: .pcmFormatFloat32, interleaved: false)
     lock.withLock {
       file = f
+      journal = j
+      self.journalURL = j == nil ? nil : journalURL
       frames = 0
       failure = nil
       converter = nil
@@ -31,17 +43,22 @@ final class CommentRecorder: @unchecked Sendable {
   }
 
   func write(_ buffer: AVAudioPCMBuffer) {
-    lock.withLock {
-      guard let file else { return }
-      guard let mono = mono(buffer, format: file.processingFormat) else { return }
+    let failed: String? = lock.withLock {
+      guard let file else { return nil }
+      guard let mono = mono(buffer, format: file.processingFormat) else { return nil }
       do {
         try file.write(from: mono)
+        try? journal?.write(from: mono)
         frames += AVAudioFramePosition(mono.frameLength)
+        return nil
       } catch {
         self.file = nil
         failure = error
+        return error.localizedDescription
       }
     }
+    // said now, so the comment ends instead of recording into nothing until "continue"
+    if let failed { onWriteFailed?(failed) }
   }
 
   /// Closes the file and returns the recorded duration in seconds, and the write
@@ -50,6 +67,10 @@ final class CommentRecorder: @unchecked Sendable {
   func stop() -> (duration: Double, error: Error?) {
     lock.withLock {
       file = nil  // AVAudioFile finalizes on release
+      journal = nil
+      // the recording is finished: the journal is only for one that was not
+      if let journalURL { try? FileManager.default.removeItem(at: journalURL) }
+      journalURL = nil
       return (Double(frames) / sampleRate, failure)
     }
   }

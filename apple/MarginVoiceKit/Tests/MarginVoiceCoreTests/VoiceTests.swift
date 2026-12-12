@@ -8,6 +8,36 @@ struct VoiceCommandTests {
     #expect(VoiceCommand.parse("Zurück!", languages: [.german]) == .back)
     #expect(VoiceCommand.parse("Weiter", languages: [.english]) == nil)
     #expect(VoiceCommand.parse("stop the motion before", languages: [.english]) == nil)
+    #expect(VoiceCommand.parse("Pause.", languages: [.english]) == .pause)
+    #expect(VoiceCommand.parse("Note", languages: [.english]) == .comment)
+    #expect(VoiceCommand.parse("Kommentar", languages: [.german]) == .comment)
+    #expect(VoiceCommand.parse("Fertig.", languages: [.german]) == .done)
+    #expect(VoiceCommand.parse("play", languages: [.english]) == .play)
+    // short everyday words are no longer bookmarks
+    #expect(VoiceCommand.parse("mark", languages: [.english]) == nil)
+    #expect(VoiceCommand.parse("merken", languages: [.german]) == nil)
+  }
+
+  @Test func everyCommandHasAPhraseInEveryLanguage() {
+    for language in VoiceCommand.Language.allCases {
+      for command in VoiceCommand.allCases {
+        #expect(VoiceCommand.phrases(language)[command]?.isEmpty == false, "\(command) in \(language)")
+      }
+    }
+  }
+
+  @Test func noPhraseMeansTwoCommands() {
+    for language in VoiceCommand.Language.allCases {
+      let all = VoiceCommand.phrases(language).values.flatMap { $0 }
+      #expect(Set(all).count == all.count, "\(language)")
+    }
+  }
+
+  @Test func helpNamesTheCommandsInTheirMeaning() {
+    let en = VoiceCommand.help(.english)
+    #expect(en.contains("pause or stop to pause") && en.contains("done to save"))
+    #expect(VoiceCommand.help(.english, stopStartsComment: true).contains("stop or comment to record"))
+    #expect(VoiceCommand.help(.german).contains("fertig speichert"))
   }
 
   @Test func bookEchoNeedsEveryWordToHaveBeenNarrated() {
@@ -18,10 +48,10 @@ struct VoiceCommandTests {
 }
 
 struct ReviewMachineTests {
-  @Test func stopRecordContinue() {
+  @Test func commentRecordContinue() {
     var m = ReviewMachine()
     m.setPlaying(true)
-    #expect(m.handle(.command(.stop), time: 100, rate: 1.3) == [.pause, .beep(.recordStart), .startRecording(anchor: 98.5)])
+    #expect(m.handle(.command(.comment), time: 100, rate: 1.3) == [.pause, .beep(.recordStart), .startRecording(anchor: 98.5)])
     #expect(m.state == .recording(anchor: 98.5))
     #expect(m.handle(.command(.faster), time: 100, rate: 1.3).isEmpty)
     #expect(m.handle(.command(.resume), time: 100, rate: 1.3) == [.finishRecording(save: true), .beep(.recordSaved), .seekToSentence(near: 98), .play])
@@ -35,12 +65,12 @@ struct ReviewMachineTests {
     #expect(m.handle(.command(.cancel), time: 10, rate: 1).first == .finishRecording(save: false))
   }
 
-  @Test func markWhileRecordingBecomesBookmark() {
+  @Test func bookmarkWhileRecordingKeepsWhatWasSaid() {
     var m = ReviewMachine()
     m.setPlaying(true)
-    _ = m.handle(.command(.stop), time: 10, rate: 1)
+    _ = m.handle(.command(.comment), time: 10, rate: 1)
     let effects = m.handle(.command(.mark), time: 12, rate: 1)
-    #expect(effects.first == .finishRecording(save: false))
+    #expect(effects.first == .finishRecordingIfSpoken)
     #expect(effects.dropFirst().first == .addBookmark(at: 10 - ReviewMachine.Settings().reactionOffset))
     #expect(effects.last == .play)
   }
@@ -48,7 +78,7 @@ struct ReviewMachineTests {
   @Test func silenceEndsComment() {
     var m = ReviewMachine()
     m.setPlaying(true)
-    _ = m.handle(.command(.stop), time: 10, rate: 1)
+    _ = m.handle(.command(.comment), time: 10, rate: 1)
     #expect(m.handle(.silenceTimeout, time: 10, rate: 1).first == .finishRecording(save: true))
   }
 
@@ -56,7 +86,7 @@ struct ReviewMachineTests {
     for save in [true, false] {
       var m = ReviewMachine()
       m.setPlaying(true)
-      _ = m.handle(.command(.stop), time: 100, rate: 1)
+      _ = m.handle(.command(.comment), time: 100, rate: 1)
       let effects = m.handle(.commentAbandoned(save: save), time: 100, rate: 1)
       #expect(effects == [.finishRecording(save: save), .beep(save ? .recordSaved : .recordDiscarded), .seekToSentence(near: 98)])
       #expect(m.state == .paused)
@@ -95,7 +125,7 @@ struct ReviewMachineTests {
     _ = m.handle(.command(.mark), time: 200, rate: 1, now: 100)
     #expect(m.handle(.command(.mark), time: 500, rate: 1, now: 400) == [.addBookmark(at: 498.5), .beep(.bookmark)])
     // recording a comment closes the window
-    _ = m.handle(.command(.stop), time: 510, rate: 1, now: 410)
+    _ = m.handle(.command(.comment), time: 510, rate: 1, now: 410)
     #expect(!m.isBookmarkOpen(now: 411))
   }
 
@@ -115,6 +145,31 @@ struct TrailingCommandTests {
     #expect(VoiceCommand.strippingTrailingCommand("This needs a citation. Continue.", languages: [.english]) == "This needs a citation.")
     #expect(VoiceCommand.strippingTrailingCommand("Hier fehlt ein Beispiel, weiter", languages: [.german]) == "Hier fehlt ein Beispiel")
     #expect(VoiceCommand.strippingTrailingCommand("We should continue the analysis", languages: [.english]) == "We should continue the analysis")
+    #expect(VoiceCommand.strippingTrailingCommand("The axis is unlabeled. Done.", languages: [.english]) == "The axis is unlabeled.")
+    #expect(VoiceCommand.strippingTrailingCommand("Zu lang. Lesezeichen", languages: [.german]) == "Zu lang.")
+  }
+
+  /// Field transcripts (iPad, 2026-12-02): the recognizer wrote the closing "continue" as "Continued.";
+  /// only as a sentence of its own is it the command.
+  @Test func stripsContinuedSaidAsASentenceOfItsOwn() {
+    #expect(VoiceCommand.strippingTrailingCommand("How much is the prediction tested? Continued.", languages: [.english]) == "How much is the prediction tested?")
+    #expect(VoiceCommand.strippingTrailingCommand("Continued.", languages: [.english]) == "")
+    #expect(VoiceCommand.strippingTrailingCommand("The work is continued.", languages: [.english]) == "The work is continued.")
+  }
+
+  /// Field transcripts (iPad, 2026-12-02): the word that started the comment was recorded too ("Stop, uh, so this is …").
+  @Test func stripsTheCommandThatStartedTheComment() {
+    #expect(VoiceCommand.strippingLeadingCommand("Stop, uh, so this is too vague.", languages: [.english]) == "uh, so this is too vague.")
+    #expect(VoiceCommand.strippingLeadingCommand("Comment", languages: [.english]) == "")
+    #expect(VoiceCommand.strippingLeadingCommand("Kommentar. Das fehlt.", languages: [.german]) == "Das fehlt.")
+    #expect(VoiceCommand.strippingLeadingCommand("Stop words are removed first.", languages: [.english]) == "Stop words are removed first.")
+  }
+
+  /// Field transcript (iPad, 2026-12-02): the command was not taken at first and said again and again.
+  @Test func stripsACommandRepeatedUntilItWorked() {
+    #expect(
+      VoiceCommand.strippingTrailingCommand("Be more cautious in this paragraph. Continue. Continue, continue, continue, continue.", languages: [.english])
+        == "Be more cautious in this paragraph.")
   }
 }
 

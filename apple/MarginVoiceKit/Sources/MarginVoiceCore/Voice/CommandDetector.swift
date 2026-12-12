@@ -53,6 +53,26 @@ public struct Hypothesis: Sendable, Equatable, Codable {
   }
 }
 
+extension Hypothesis {
+  /// Every word a command phrase or a filler can hold, in any language.
+  private static let commandVocabulary: Set<String> = Set(
+    VoiceCommand.Language.allCases.flatMap { VoiceCommand.phrases($0).values.flatMap { $0 } }.flatMap(TextSegmentation.tokens)
+  ).union(VoiceCommand.fillers)
+
+  /// The result as the trace keeps it: every word that cannot be part of a command becomes "x". The detector
+  /// decides the same on it (same words in the same places, same times), and what was dictated is not kept.
+  public var forTrace: Hypothesis {
+    var copy = self
+    copy.words = words.map { word in
+      let tokens = TextSegmentation.tokens(word.text)
+      guard tokens.contains(where: { !Self.commandVocabulary.contains($0) }) else { return word }
+      let kept = tokens.map { Self.commandVocabulary.contains($0) ? $0 : "x" }
+      return SpokenWord(kept.joined(separator: " "), start: word.start, end: word.end)
+    }
+    return copy
+  }
+}
+
 /// Turns what the recognizer hears into voice commands.
 ///
 /// A command is a command phrase at the end of what was said, with a pause before it
@@ -134,7 +154,7 @@ public struct CommandDetector: Sendable {
     }
 
     /// While a comment records, only these end it.
-    public static let recordingCommands: Set<VoiceCommand> = [.resume, .cancel, .mark]
+    public static let recordingCommands: Set<VoiceCommand> = [.resume, .done, .cancel, .mark]
   }
 
   public struct Candidate: Sendable, Equatable {
@@ -185,6 +205,9 @@ public struct CommandDetector: Sendable {
   /// When the energy detector last stopped hearing speech (microphone time).
   private var speechEndedAt = -Double.infinity
   private var lastFire: (command: VoiceCommand, at: Double)?
+  /// When the energy detector last started hearing speech, and the stretches it heard (microphone time).
+  private var speechStartedAt: Double?
+  private var speechSegments: [(start: Double, end: Double)] = []
 
   private struct Pending: Sendable {
     var candidate: Candidate
@@ -198,6 +221,11 @@ public struct CommandDetector: Sendable {
     var seen: Double
     /// Some of its words are still the recognizer's guess: more words may follow in the final result.
     var isGuess = false
+    /// Nothing but the command since the last final words: a guess timed over the whole run
+    /// that holds only the command was said on its own.
+    var aloneInGuess = false
+    /// Where the last final word before the command ends.
+    var finalBefore: Double?
   }
 
   private struct Token {
@@ -217,6 +245,14 @@ public struct CommandDetector: Sendable {
   private static let finalWait: Double = 2.5
   /// A command word said again within this gap is the same command repeated.
   private static let repeatGap: Double = 1
+  /// A command the energy detector heard is one or two short words.
+  private static let longestHeardCommand: Double = 1
+  /// A stretch of speech that is one command phrase and nothing else (0.36–0.46 s in the field).
+  private static let longestOwnStretch: Double = 0.7
+  /// How far before the command's final word times its heard stretch may begin (up to 0.3 s in the field).
+  private static let ownStretchLead: Double = 0.5
+  /// A command word's length when only the end of a guess is known.
+  private static let guessedLength: Double = 0.5
 
   public init(languages: Set<VoiceCommand.Language> = Set(VoiceCommand.Language.allCases)) {
     self.languages = languages
@@ -232,6 +268,8 @@ public struct CommandDetector: Sendable {
     speechActive = false
     speechEndedAt = -.infinity
     lastFire = nil
+    speechStartedAt = nil
+    speechSegments.removeAll()
   }
 
   /// Nothing said before `time` can become a command any more (a comment begins here).
@@ -243,7 +281,13 @@ public struct CommandDetector: Sendable {
   /// The energy detector hears speech (or stopped hearing it) at microphone time `time`.
   public mutating func speech(active: Bool, at time: Double? = nil) {
     speechActive = active
-    if !active, let time { speechEndedAt = time }
+    if active, let time { speechStartedAt = time }
+    if !active, let time {
+      speechEndedAt = time
+      speechSegments.append((speechStartedAt ?? time, time))
+      speechStartedAt = nil
+      if speechSegments.count > 16 { speechSegments.removeFirst(speechSegments.count - 16) }
+    }
   }
 
   /// A recognizer result arrived at microphone time `now`.
@@ -289,22 +333,46 @@ public struct CommandDetector: Sendable {
       p.isVolatile = found.isVolatile
       p.duration = found.duration
       p.isGuess = found.isGuess
+      p.aloneInGuess = found.aloneInGuess
+      p.finalBefore = found.finalBefore
       pending = p
     } else {
       pending = Pending(
         candidate: found.candidate, pauseBefore: found.pauseBefore, isVolatile: found.isVolatile, duration: found.duration, seen: now,
-        isGuess: found.isGuess)
+        isGuess: found.isGuess, aloneInGuess: found.aloneInGuess, finalBefore: found.finalBefore)
     }
     guard let p = pending, isSettled(p, now: now, policy: context.policy) else { return outcomes }
 
-    let c = p.candidate
+    var c = p.candidate
     // a guess that speech went on after: its final words decide whether it was the end of what was said
     let spokenOn = speechActive || speechEndedAt > c.end + Self.speechTail
     if context.policy.waitsForFinalWords, p.isGuess, spokenOn, now - p.seen < Self.finalWait { return outcomes }
+    var tooLong = p.duration > context.policy.maximumDuration
+    var notIsolated = p.pauseBefore < context.policy.pauseBefore
+    if p.isVolatile {
+      // A guess timed over the whole run says nothing about the command's own length or the pause
+      // before it (field trace, iPad, 2026-11-27: “stop” timed 18.8–25.2 s, rejected as drawn out,
+      // every time but the first). The energy detector heard the real stretch: use it.
+      if !context.policy.waitsForFinalWords, let heard = heardStretch(of: c, finalBefore: p.finalBefore) {
+        tooLong = heard.end - heard.start > min(context.policy.maximumDuration, Self.longestHeardCommand)
+        notIsolated = heard.pause < context.policy.pauseBefore
+        if !tooLong, !notIsolated { c = Candidate(command: c.command, text: c.text, start: heard.start, end: heard.end) }
+      } else if p.aloneInGuess, now - p.seen >= Self.finalWait {
+        // no final words came, and nothing but the command was heard since the last ones (AirPods,
+        // whose gated signal the energy detector cannot segment): it was said on its own
+        tooLong = false
+        notIsolated = false
+        c = Candidate(command: c.command, text: c.text, start: max(c.start, c.end - Self.guessedLength), end: c.end)
+      }
+    }
+    if !p.isVolatile, notIsolated, !tooLong, let pause = heardPauseBeforeOwnStretch(of: c), pause >= context.policy.pauseBefore {
+      // Final words are timed right up to where the next result begins, whatever silence lay between
+      // (field trace, iPad, 2026-12-02: “…so casually. Continue.” 0.06 s apart, said after 1.8 s of
+      // silence). The energy detector heard the command as a stretch of its own: its pause counts.
+      notIsolated = false
+    }
     // the command just acted on, said again: whatever its timing, it is that one
     let isDuplicate = lastFire.map { $0.command == c.command && c.start - $0.at < context.policy.refractory } ?? false
-    let tooLong = p.duration > context.policy.maximumDuration
-    let notIsolated = p.pauseBefore < context.policy.pauseBefore
     // an approximately timed guess: its final words decide
     if !isDuplicate, p.isVolatile, tooLong || notIsolated, now - p.seen < Self.finalWait { return outcomes }
 
@@ -325,6 +393,25 @@ public struct CommandDetector: Sendable {
     return outcomes
   }
 
+  /// The stretch of speech the energy detector heard last, when it lies within the candidate's
+  /// (approximate) span and speech has ended: the command as it was said, and the pause before it.
+  private func heardStretch(of c: Candidate, finalBefore: Double?) -> (start: Double, end: Double, pause: Double)? {
+    guard !speechActive, let last = speechSegments.last, last.end >= c.start - 0.05, last.start <= c.end + 0.05 else { return nil }
+    var before = finalBefore ?? -.infinity
+    if speechSegments.count > 1 { before = max(before, speechSegments[speechSegments.count - 2].end) }
+    return (last.start, last.end, last.start - before)
+  }
+
+  /// The pause the energy detector heard before its last stretch of speech, when that stretch is the
+  /// candidate said on its own: no longer than one command phrase, and where the candidate's words are.
+  private func heardPauseBeforeOwnStretch(of c: Candidate) -> Double? {
+    guard !speechActive, speechSegments.count > 1, let last = speechSegments.last else { return nil }
+    guard last.end - last.start <= Self.longestOwnStretch, last.end >= c.start - 0.05, last.start <= c.end + 0.05,
+      last.start >= c.start - Self.ownStretchLead
+    else { return nil }
+    return last.start - speechSegments[speechSegments.count - 2].end
+  }
+
   private func isSettled(_ p: Pending, now: Double, policy: Policy) -> Bool {
     guard now - p.seen >= policy.settle, now - p.candidate.end >= policy.settle else { return false }
     // someone is audibly still speaking: wait, but not for long (noise looks like speech too)
@@ -343,7 +430,9 @@ public struct CommandDetector: Sendable {
   }
 
   /// The command phrase at the very end of what was heard, if there is one.
-  private func trailingCommand(allowed: Set<VoiceCommand>) -> (candidate: Candidate, pauseBefore: Double, isVolatile: Bool, duration: Double, isGuess: Bool)? {
+  private func trailingCommand(allowed: Set<VoiceCommand>) -> (
+    candidate: Candidate, pauseBefore: Double, isVolatile: Bool, duration: Double, isGuess: Bool, aloneInGuess: Bool, finalBefore: Double?
+  )? {
     var spoken: [Token] = []
     let heard = finalWords.map { ($0, false, false) } + volatileWords.map { ($0, volatileApproximate, true) }
     for (word, isVolatile, isGuess) in heard.sorted(by: { $0.0.start < $1.0.start }) {
@@ -376,7 +465,10 @@ public struct CommandDetector: Sendable {
       let isVolatile = spoken[head...].contains(where: \.isVolatile)
       let isGuess = spoken[head...].contains(where: \.isGuess)
       let end = spoken[spoken.count - 1].end
-      return (Candidate(command: command, text: text, start: start, end: end), pause, isVolatile, end - spoken[first].start, isGuess)
+      let earlier = spoken[..<head]
+      let alone = !earlier.contains(where: \.isGuess)
+      let finalBefore = earlier.last(where: { !$0.isGuess })?.end
+      return (Candidate(command: command, text: text, start: start, end: end), pause, isVolatile, end - spoken[first].start, isGuess, alone, finalBefore)
     }
     return nil
   }

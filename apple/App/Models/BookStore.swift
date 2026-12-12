@@ -1,4 +1,5 @@
 import AVFoundation
+import MarginVoiceApple
 import MarginVoiceCore
 import Foundation
 import Observation
@@ -73,8 +74,62 @@ final class BookStore {
     }
   }
 
+  /// The note written when a comment's recording starts (`SessionBook.newRecordingURL`): where it belongs.
+  struct PendingRecording: Codable {
+    var mediaTime: Double
+
+    static func url(for recording: URL) -> URL { recording.appendingPathExtension("pending") }
+
+    func write(for recording: URL) throws {
+      try JSONEncoder().encode(self).write(to: Self.url(for: recording), options: .atomic)
+    }
+
+    static func remove(for recording: URL) {
+      try? FileManager.default.removeItem(at: url(for: recording))
+      try? FileManager.default.removeItem(at: RecordingRecovery.journalURL(for: recording))
+    }
+  }
+
+  /// At launch: comments whose recording the app did not get to save (it was quit, killed or crashed while
+  /// recording) become comments, from the recording or its journal. Returns how many.
+  @discardableResult
+  func recoverRecordings(context: ModelContext) -> Int {
+    let fm = FileManager.default
+    var recovered = 0
+    for book in (try? context.fetch(FetchDescriptor<Book>())) ?? [] {
+      let dir = commentsURL(book)
+      let notes = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "pending" }
+      for note in notes {
+        let recording = note.deletingPathExtension()
+        defer { PendingRecording.remove(for: recording) }
+        // saved after all (the note outlived it)
+        if book.comments.contains(where: { $0.audioFile == recording.lastPathComponent }) { continue }
+        guard let pending = try? JSONDecoder().decode(PendingRecording.self, from: Data(contentsOf: note)),
+          let duration = try? RecordingRecovery.recover(recording), duration > 0.3
+        else {
+          try? fm.removeItem(at: recording)
+          continue
+        }
+        let comment = Comment(
+          kind: .comment, mediaTime: pending.mediaTime, estimatedOffset: nil, confidence: 0,
+          chapter: book.chapterTitle(at: pending.mediaTime), audioFile: recording.lastPathComponent, duration: duration)
+        // transcribed and pinned to the text when the book is next opened (CommentProcessor.resumeCutOff)
+        comment.transcriptStatus = .pending
+        context.insert(comment)
+        comment.book = book
+        recovered += 1
+      }
+    }
+    if recovered > 0 { context.saveLogged("recovered comments") }
+    return recovered
+  }
+
   /// At launch: exports and documents copied for conversion from earlier runs.
   static func removeTemporaryFiles() {
+    #if os(macOS)
+      // Without the sandbox (a build without signing) the temporary folder is shared by every app of the user.
+      guard ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil else { return }
+    #endif
     let fm = FileManager.default
     for item in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil)) ?? [] {
       try? fm.removeItem(at: item)

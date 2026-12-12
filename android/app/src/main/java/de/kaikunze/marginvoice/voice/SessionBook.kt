@@ -42,17 +42,23 @@ class SessionBook(
 
     override fun sentenceStart(at: Double): Double? = content?.sentenceStartTime(at)
 
-    override fun newRecordingFile(): File? {
+    override fun newRecordingFile(at: Double): File? {
         val dir = store.commentsDir(book)
         if (!dir.isDirectory && !dir.mkdirs()) return null
-        return File(dir, "comment-${System.currentTimeMillis()}.m4a")
+        val file = File(dir, "comment-${System.currentTimeMillis()}.m4a")
+        // where the comment belongs, for BookStore.recoverRecordings if the app ends before the comment is saved
+        runCatching { BookStore.pendingNote(file).writeText(at.toString()) }
+        return file
     }
 
     override fun discardRecording(file: File) {
         file.delete()
+        BookStore.pendingNote(file).delete()
+        CommentRecorder.journalFile(file).delete()
     }
 
-    override fun addComment(at: Double, audio: File, duration: Double): Boolean = add(CommentRecord.Kind.COMMENT, at, audio.name, duration)
+    override fun addComment(at: Double, audio: File, duration: Double): Boolean =
+        add(CommentRecord.Kind.COMMENT, at, audio.name, duration).also { if (it) BookStore.pendingNote(audio).delete() }
 
     override fun addBookmark(at: Double): Boolean = add(CommentRecord.Kind.BOOKMARK, at, null, 0.0)
 

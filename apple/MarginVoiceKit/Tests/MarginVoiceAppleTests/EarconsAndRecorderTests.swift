@@ -42,6 +42,39 @@ import Testing
     #expect(file.length > 0)
   }
 
+  /// The app killed or crashed mid-comment leaves the .m4a unfinished, which cannot be read. The journal next
+  /// to it, as it is on disk at that moment, gives the comment back.
+  @Test func anInterruptedRecordingIsRecoveredFromItsJournal() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("journal-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("comment-1.m4a")
+    let recorder = CommentRecorder()
+    try recorder.start(url: url, inputFormat: AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!)
+    recorder.write(tone(rate: 48_000, seconds: 1))
+    // what a crash would leave: the journal as it is now, the recording never finished
+    let left = dir.appendingPathComponent("left.m4a")
+    try FileManager.default.copyItem(at: RecordingRecovery.journalURL(for: url), to: RecordingRecovery.journalURL(for: left))
+    recorder.stop()
+
+    let duration = try #require(try RecordingRecovery.recover(left))
+    #expect(abs(duration - 1.0) < 0.1)
+    #expect(try AVAudioFile(forReading: left).length > 0)
+    #expect(!FileManager.default.fileExists(atPath: RecordingRecovery.journalURL(for: left).path))
+  }
+
+  @Test func aFinishedRecordingLeavesNoJournal() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("recorder-\(UUID().uuidString).m4a")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let recorder = CommentRecorder()
+    try recorder.start(url: url, inputFormat: AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!)
+    recorder.write(tone(rate: 48_000, seconds: 0.5))
+    recorder.stop()
+    #expect(!FileManager.default.fileExists(atPath: RecordingRecovery.journalURL(for: url).path))
+    // a finished recording is read as it is
+    #expect(try RecordingRecovery.recover(url).map { abs($0 - 0.5) < 0.1 } == true)
+  }
+
   @Test func bufferFeederHandsItsBufferOverOnce() {
     let feeder = BufferFeeder(tone(rate: 16_000, seconds: 0.01))
     var status = AVAudioConverterInputStatus.endOfStream

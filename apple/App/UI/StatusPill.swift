@@ -49,6 +49,9 @@ struct StatusPill: View {
     }
     .font(compact ? .callout.weight(.medium) : .subheadline.weight(.semibold))
     .lineLimit(1)
+    .truncationMode(.middle)
+    // a long microphone name truncates instead of pushing the toolbar's buttons away
+    .frame(maxWidth: compact ? 260 : nil)
     .foregroundStyle(tint)
     // on the Mac toolbar the system's glass capsule is the shape, as for every other button there
     .padding(.horizontal, compact ? 6 : 0)

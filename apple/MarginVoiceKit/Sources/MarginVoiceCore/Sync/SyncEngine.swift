@@ -72,6 +72,8 @@ public actor SyncEngine {
   let local: any SyncLocal
   let log: @Sendable (String) -> Void
   var cache: [String: SyncState.Cached] = [:]
+  /// The files next to each readable book.json in the store.
+  var remoteFiles: [String: Set<String>] = [:]
   var uploaded = 0
   var downloaded = 0
   var deleted = 0
@@ -84,6 +86,7 @@ public actor SyncEngine {
 
   public func sync(_ state: SyncState) async throws -> Report {
     cache = [:]
+    remoteFiles = [:]
     uploaded = 0
     downloaded = 0
     deleted = 0
@@ -94,13 +97,22 @@ public actor SyncEngine {
       base: state.books, local: localBooks.mapValues(Self.item), remote: remoteBooks.mapValues(Self.item),
       unreadable: unreadable)
     var removed = Set<String>()
+    var base = merged.base
     for action in merged.actions {
       switch action {
       case .putRemote(_, let book): try await upload(book)
       case .putLocal(let id, let book):
+        let missing = await missingFiles(book)
+        guard missing.isEmpty else {
+          // Not in the store yet (an upload under way) or lost there: try again next time, and let the
+          // sync go on. Stopping here would stop every later sync at the same book.
+          log("\(id): \(missing.joined(separator: ", ")) not in the store, the book waits")
+          base[id] = state.books[id]
+          continue
+        }
         let folder = folder
-        let base = Self.bookPath(id)
-        try await local.putBook(book) { p, d in try await folder.download("\(base)/\(p)", to: d) }
+        let path = Self.bookPath(id)
+        try await local.putBook(book) { p, d in try await folder.download("\(path)/\(p)", to: d) }
         downloaded += 1
       case .deleteRemote(let id):
         try await folder.delete(Self.bookPath(id))
@@ -114,14 +126,24 @@ public actor SyncEngine {
     }
 
     var comments: [String: [String: String]] = [:]
-    for id in merged.base.keys where !removed.contains(id) {
+    for id in base.keys where !removed.contains(id) {
       comments[id] = try await syncComments(bookID: id, base: state.comments[id] ?? [:], state: state)
     }
     var next = SyncState()
-    next.books = merged.base
+    next.books = base
     next.comments = comments
     next.cache = cache
     return Report(state: next, uploaded: uploaded, downloaded: downloaded, deleted: deleted)
+  }
+
+  /// The files of a book from the store that are neither there nor on this device.
+  func missingFiles(_ book: PackagedBook) async -> [String] {
+    let there = remoteFiles[book.id.uppercased()] ?? []
+    var missing: [String] = []
+    for name in [book.audioFile, book.textFile, book.timingFile, book.sourceFile].compactMap({ $0 }) where !there.contains(name) {
+      if await local.file(bookID: book.id, path: name) == nil { missing.append(name) }
+    }
+    return missing
   }
 
   static func item(_ b: PackagedBook) -> SyncMerge.Item<PackagedBook> {
@@ -157,17 +179,28 @@ public actor SyncEngine {
     }
     for dir in dirs where dir.isFolder {
       // a book without book.json is still being uploaded
-      guard let meta = try await folder.list("\(Self.books)/\(dir.name)")?.first(where: { $0.name == BookPackage.bookFile }) else {
+      let items = try await folder.list("\(Self.books)/\(dir.name)") ?? []
+      guard let meta = items.first(where: { $0.name == BookPackage.bookFile }) else {
         unreadable.insert(dir.name.uppercased())
         continue
       }
       do {
         let book = try BookPackage.decodeBook(try await json("\(Self.books)/\(dir.name)/\(meta.name)", tag: meta.tag, state: state))
         result[book.id.uppercased()] = book
+        remoteFiles[book.id.uppercased()] = Set(items.filter { !$0.isFolder }.map(\.name))
       } catch {
         unreadable.insert(dir.name.uppercased())
         log("skipping \(dir.name): \(error.localizedDescription)")
       }
+    }
+    // Most books known from the last sync gone at once: a store that is not all there yet (an iCloud container
+    // still filling after a sign-in), not deletions. Taken for deletions they went here, and from here to the
+    // other store too. A real deletion of that many books goes through once the store lists them as gone for
+    // fewer at a time, or by deleting them on this device as well.
+    let missing = Set(state.books.keys).subtracting(result.keys).subtracting(unreadable)
+    if missing.count >= 2, missing.count * 2 > state.books.count {
+      log("the store lists only \(state.books.count - missing.count) of \(state.books.count) books: nothing is deleted")
+      unreadable.formUnion(missing)
     }
     return (result, unreadable)
   }
@@ -190,8 +223,11 @@ public actor SyncEngine {
     let listing = found ?? []
     var names = Set(listing.map(\.name))
     var remote: [String: PackagedComment] = [:]
-    // no comments folder although comments were synced before: unreadable, not deleted
-    var unreadable = found == nil ? Set(base.keys) : []
+    // No comments folder: nothing in the store was agreed on, so every comment here is uploaded and none
+    // is deleted. Keeping the old agreement instead would delete them here as soon as a new comment
+    // brought the folder back ("in the base, unchanged here, gone from the store").
+    let base = found == nil ? [:] : base
+    var unreadable = Set<String>()
     for f in listing where !f.isFolder && f.name.hasSuffix(".json") {
       do {
         let c = try BookPackage.decodeComment(try await json("\(dir)/\(f.name)", tag: f.tag, state: state))
@@ -219,7 +255,17 @@ public actor SyncEngine {
       case .putLocal(_, let c):
         let folder = folder
         let base = Self.bookPath(bookID)
-        try await local.putComment(bookID: bookID, c) { p, d in try await folder.download("\(base)/\(p)", to: d) }
+        let there = names
+        let log = log
+        try await local.putComment(bookID: bookID, c) { p, d in
+          // a recording missing in the store: the comment comes without it rather than stopping the sync
+          let name = p.hasPrefix("\(BookPackage.commentsDirectory)/") ? String(p.dropFirst(BookPackage.commentsDirectory.count + 1)) : p
+          if there.contains(name) {
+            try await folder.download("\(base)/\(p)", to: d)
+          } else {
+            log("\(bookID): \(p) is not in the store, the comment comes without its recording")
+          }
+        }
         downloaded += 1
       case .deleteRemote(let id):
         try await folder.delete("\(dir)/\(id).json")

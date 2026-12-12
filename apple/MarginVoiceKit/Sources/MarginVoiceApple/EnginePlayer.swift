@@ -32,7 +32,6 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
   public private(set) var isPlaying = false
   public private(set) var duration: Double = 0
   public private(set) var rate: Double = 1
-  public private(set) var lastError: String?
 
   public var onEvent: (@MainActor (PlayerEvent) -> Void)?
   /// An earcon is about to sound (the app adds a haptic).
@@ -44,7 +43,6 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
     observeNotifications()
   }
 
-  public var isLoaded: Bool { file != nil }
 
   /// "Up next: …" or "Speed 1.4" is still being spoken.
   public var isAnnouncing: Bool { speech.isSpeaking }
@@ -119,7 +117,6 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
     connectBook(format: f.processingFormat)
     currentTime = min(max(0, position), duration)
     setRate(rate)
-    lastError = nil
     // what plays from here on is someone else's doing
     host.otherAudio.markBaseline()
   }
@@ -175,9 +172,10 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
   /// Media time right now (interpolated from the render clock while playing).
   public var liveTime: Double {
     guard isPlaying, let nodeTime = player.lastRenderTime, nodeTime.isSampleTimeValid,
-      let playerTime = player.playerTime(forNodeTime: nodeTime)
+      let playerTime = player.playerTime(forNodeTime: nodeTime),
+      let time = PlayerClock.mediaTime(
+        segmentStart: segmentStart, sampleTime: playerTime.sampleTime, sampleRate: playerTime.sampleRate, duration: duration)
     else { return currentTime }
-    let time = min(duration, segmentStart + Double(playerTime.sampleTime) / playerTime.sampleRate)
     // Remember it: once the system stops the engine (a route change, a call) the
     // render clock is gone, and whoever asks then must not get the last seek position.
     currentTime = time
@@ -189,10 +187,10 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
     do {
       try host.startEngine()
     } catch {
-      lastError = error.localizedDescription
       Self.log.error("start: \(error.localizedDescription)")
-      // whoever asked to play (the review machine) learns it is still paused
+      // whoever asked to play (the review machine) learns it is still paused, and the user why
       onEvent?(.playingChanged(false))
+      onEvent?(.failed(error.localizedDescription))
       return
     }
     SystemAudioSession.takeOverPlayback()
@@ -265,7 +263,7 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
     stopPlayer()
     let gen = generation
     let sampleRate = file.processingFormat.sampleRate
-    let startFrame = AVAudioFramePosition(time * sampleRate)
+    let startFrame = PlayerClock.startFrame(time: time, sampleRate: sampleRate, length: file.length)
     let remaining = file.length - startFrame
     segmentStart = Double(startFrame) / sampleRate
     guard remaining > 0 else { return }

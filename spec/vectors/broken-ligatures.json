@@ -1,0 +1,79 @@
+{
+ "description": "Broken-ligature repair (TextCleanup.repairBrokenLigatures). A PDF font that lost its ToUnicode map gives its ligature glyphs as the ASCII codes of their slots: in ACM's Libertine fi and tt come out as \"!\", ff as '\"', fl as \"#\", ffi as \"$\", ffl as \"%\" (\"signi!cantly\", \"e\\\"ects\", \"#ow\", \"di$culty\"; Klopfgeist Mac runs, 2026-11-29). A slot is such a character with a letter before it and a lowercase letter after it, or \"!\"/\"#\" at a word start before a lowercase letter. The text is repaired only when it has at least minCount slots (default 3), so real punctuation is left alone. Each word with slots tries its ligature guesses in order (\"!\": fi, tt; '\"': ff; \"#\": fl; \"$\": ffi, ffl; \"%\": ffl) and takes the first one that gives a known word: known means the word (lowercased, quotes at its ends ignored) or the word plus s/es, or the word minus a suffix s/es/ed/d/ing/ly with at least 3 letters left, is in `known`. If none is known, a slot inside the word takes the first guess, and a word starting with its slot stays as it is. Run by both cores and by doc2audio.",
+ "cases": [
+  {
+   "name": "the ACM field case: fi, ff, fl, ffi and tt in one text",
+   "text": "Chronic pain signi!cantly impairs life, and treatments produce side e\"ects. We study the #ow of a!ention and its di$culty. Speci!cally, the e\"ect was di\"erent. These pa!erns re#ect the e$cacy.",
+   "known": [
+    "attention",
+    "patterns",
+    "difficulty",
+    "flow",
+    "reflect",
+    "efficacy"
+   ],
+   "expected": "Chronic pain significantly impairs life, and treatments produce side effects. We study the flow of attention and its difficulty. Specifically, the effect was different. These patterns reflect the efficacy."
+  },
+  {
+   "name": "unknown words inside a word take the first guess (fi is far more common than tt)",
+   "text": "Chronic pain signi!cantly impairs life, and treatments produce side e\"ects. We study the #ow of a!ention and its di$culty.",
+   "known": [],
+   "expected": "Chronic pain significantly impairs life, and treatments produce side effects. We study the #ow of afiention and its difficulty."
+  },
+  {
+   "name": "real punctuation is left alone",
+   "text": "He said \"stop!\" and left. Really!great? No: \"quoted\" words, #hashtag, $5 and 50% stay.",
+   "known": [],
+   "expected": "He said \"stop!\" and left. Really!great? No: \"quoted\" words, #hashtag, $5 and 50% stay."
+  },
+  {
+   "name": "fewer than three slots: probably not a broken font",
+   "text": "a speci!c case",
+   "known": [
+    "specific"
+   ],
+   "expected": "a speci!c case"
+  },
+  {
+   "name": "a document-wide decision may lower minCount for one paragraph",
+   "text": "a speci!c case",
+   "minCount": 1,
+   "known": [],
+   "expected": "a specific case"
+  },
+  {
+   "name": "at a word start only into a known word; quotes next to a word are punctuation",
+   "text": "The challenge–skill !t and the #ow. \"Tactile #ow\". Signi!cant e\"ects. Wow !great #metoo.",
+   "known": [
+    "fit",
+    "flow",
+    "significant",
+    "effects"
+   ],
+   "expected": "The challenge–skill fit and the flow. \"Tactile flow\". Significant effects. Wow !great #metoo."
+  },
+  {
+   "name": "suffixes: a known stem or plural makes the inflected form known",
+   "text": "The pa!ern, the be!er se!ings and the a!ended talks were o\"ered.",
+   "known": [
+    "patterns",
+    "better",
+    "setting",
+    "attend",
+    "offer"
+   ],
+   "expected": "The pattern, the better settings and the attended talks were offered."
+  },
+  {
+   "name": "German words and umlauts around the slots (Oberfläche is unknown and takes the first guess)",
+   "text": "Die Ober#äche ist e$zient und o\"en: Ein#uss und Schi\"e.",
+   "known": [
+    "effizient",
+    "einfluss",
+    "schiffe",
+    "offen"
+   ],
+   "expected": "Die Oberfläche ist effizient und offen: Einfluss und Schiffe."
+  }
+ ]
+}

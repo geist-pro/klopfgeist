@@ -78,8 +78,6 @@ class ExoBookPlayer(
         private set
     private var rateState = mutableDoubleStateOf(1.0)
     override val rate: Double get() = rateState.doubleValue
-    var lastError by mutableStateOf<String?>(null)
-        private set
 
     /** The engine is ready to speak (its start takes a moment the first time). */
     private var ttsReady = false
@@ -129,10 +127,10 @@ class ExoBookPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                lastError = error.message
                 // the player stopped; left "wanting to play" it would start by itself with the next book
                 player.playWhenReady = false
                 updatePlaying()
+                onEvent?.invoke(PlayerEvent.Failed(error.message ?: error.errorCodeName))
             }
         })
         audio.addOnModeChangedListener(context.mainExecutor) { modeChanged(it) }
@@ -184,12 +182,12 @@ class ExoBookPlayer(
         player.playWhenReady = false
         updatePlaying()
         duration = expectedDuration
-        val start = position.coerceIn(0.0, maxOf(0.0, duration))
+        // a book whose length could not be read (duration 0) keeps its position
+        val start = if (duration > 0) position.coerceIn(0.0, duration) else maxOf(0.0, position)
         player.setMediaItem(item, (start * 1000).toLong())
         player.prepare()
         currentTime = start
         setRate(rate)
-        lastError = null
     }
 
     override fun unload() {
@@ -203,7 +201,6 @@ class ExoBookPlayer(
         updatePlaying()
     }
 
-    val isLoaded: Boolean get() = item != null
 
     /** Title (the chapter) and artist (the book) on the lock screen and notification. */
     fun setNowPlaying(title: String, book: String) {
@@ -219,14 +216,19 @@ class ExoBookPlayer(
     // Transport
 
     /** Media time right now. */
-    override val liveTime: Double get() = if (item == null) currentTime else minOf(duration, player.currentPosition / 1000.0)
+    override val liveTime: Double get() =
+        if (item == null) currentTime else (player.currentPosition / 1000.0).let { if (duration > 0) minOf(duration, it) else it }
 
     override fun play() {
         if (item == null || isPlaying) return
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
-        if (currentTime >= duration - 0.25 || player.playbackState == Player.STATE_ENDED) seek(0.0)
+        // at the end: from the start (a book of unknown length, duration 0, is never "at the end")
+        if (duration > 0 && currentTime >= duration - 0.25 || player.playbackState == Player.STATE_ENDED) seek(0.0)
         player.play()
         updatePlaying()
+        // Refused (no audio focus during a call): said explicitly, or the session goes on believing the book
+        // plays, takes the next press for Pause and ignores "continue".
+        if (!isPlaying) onEvent?.invoke(PlayerEvent.PlayingChanged(false))
     }
 
     override fun pause() {

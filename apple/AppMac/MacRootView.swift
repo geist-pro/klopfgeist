@@ -242,7 +242,8 @@ private struct WindowTitle: View {
 
   var body: some View {
     if let book {
-      let chapter = book.chapterTitle(at: session.currentTime).flatMap { $0 == book.title ? nil : $0 }
+      // the session's chapter, not one looked up from `currentTime`: see `SessionHost.chapterTitle`
+      let chapter = session.chapterTitle.flatMap { $0 == book.title ? nil : $0 }
       HStack(spacing: 4) {
         Text(book.title)
           .font(.headline)
@@ -266,8 +267,9 @@ private struct WindowTitle: View {
         ChaptersView(book: book).frame(width: 420, height: 520)
       }
       .foregroundStyle(Theme.textPrimary)
-      // narrow enough that the buttons on the right never move into the overflow menu
-      .frame(maxWidth: 380, alignment: .leading)
+      // one width whatever the chapter: narrow enough that the buttons on the right never
+      // move into the overflow menu, and fixed so a new chapter title doesn't reflow them
+      .frame(width: 380, alignment: .leading)
       .fixedSize(horizontal: false, vertical: true)
     } else {
       Text("Klopfgeist")

@@ -23,12 +23,14 @@ public enum BookPackage {
     case newerFormat(Int)
     case notABook
     case badFileName(String)
+    case badValue(String)
 
     public var errorDescription: String? {
       switch self {
       case .newerFormat(let f): "The book was written by a newer Klopfgeist (format \(f))."
       case .notABook: "Not a Klopfgeist book: \(BookPackage.bookFile) is missing."
       case .badFileName(let name): "The book names a file outside its folder (\(name))."
+      case .badValue(let what): "Not a valid \(what)."
       }
     }
   }
@@ -48,13 +50,29 @@ public enum BookPackage {
     let book = try JSONDecoder().decode(PackagedBook.self, from: data)
     if book.format > format { throw PackageError.newerFormat(book.format) }
     for name in [book.audioFile, book.textFile, book.timingFile, book.sourceFile].compactMap({ $0 }) { try checkFileName(name) }
+    try checkID(book.id)
+    try checkDates(book.addedAt, book.updatedAt)
     return book
   }
 
   public static func decodeComment(_ data: Data) throws -> PackagedComment {
     let comment = try JSONDecoder().decode(PackagedComment.self, from: data)
     if let name = comment.audioFile { try checkFileName(name) }
+    try checkID(comment.id)
+    try checkDates(comment.createdAt, comment.updatedAt)
     return comment
+  }
+
+  /// Ids become the UUIDs of the library. One that is not would get a new UUID on every sync (a copy each time).
+  static func checkID(_ id: String) throws {
+    if UUID(uuidString: id) == nil { throw PackageError.badValue("id (\(id))") }
+  }
+
+  /// The dates decide which change wins; one that does not parse would always lose.
+  static func checkDates(_ dates: String...) throws {
+    for d in dates where dateFormatter.date(from: d) == nil && plainDateFormatter.date(from: d) == nil {
+      throw PackageError.badValue("date (\(d))")
+    }
   }
 
   /// The file names in a package or in the sync store become paths inside the book's folder: a shared

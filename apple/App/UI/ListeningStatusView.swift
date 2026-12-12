@@ -37,6 +37,11 @@ struct ListeningStatusView: View {
       }
   }
 
+  /// The microphone level for the meter. The Mac toolbar shows none: a toolbar item
+  /// that observes a value changing many times a second makes AppKit rebuild and lay
+  /// out the whole toolbar each time (the buttons flicker, the app burns a core).
+  private var liveLevel: Float { detailed ? 0 : session.micLevel }
+
   private var status: ListeningStatus {
     if session.isListeningPaused { return .paused }
     switch session.listenState {
@@ -68,7 +73,9 @@ struct ListeningStatusView: View {
         .fixedSize()
       #endif
       .accessibilityHint("Offers to stop listening")
-      .help("Klopfgeist listens for “stop”, “bookmark” and “back”. Click to stop listening.")
+      .help(
+        "\(ListeningLabel.text(microphone: session.microphone, echoCancellation: session.echoCancellation, detailed: true)). "
+          + "Klopfgeist listens for “stop”, “bookmark” and “back”. Click to stop listening.")
     case .off where !session.isRecording:
       Button { Task { await session.setVoiceCommands(true) } } label: { pill }
         .buttonStyle(.plain)
@@ -85,7 +92,7 @@ struct ListeningStatusView: View {
 
   @ViewBuilder private var pill: some View {
     if session.isRecording {
-      StatusPill(label: "Recording", systemName: "mic.fill", tint: Theme.record, level: session.micLevel, pulsing: true, compact: detailed)
+      StatusPill(label: "Recording", systemName: "mic.fill", tint: Theme.record, level: liveLevel, pulsing: true, compact: detailed)
     } else if showsFlash, let flash = session.flash {
       StatusPill(label: flash.label, systemName: flash.symbol, tint: flash.isBookmark ? Theme.bookmark : Theme.success, compact: detailed)
     } else if session.isBookmarkOpen {
@@ -96,8 +103,10 @@ struct ListeningStatusView: View {
       switch session.listenState {
       case .listening:
         StatusPill(
-          label: ListeningLabel.text(microphone: session.microphone, echoCancellation: session.echoCancellation, detailed: detailed),
-          shortLabel: "Listening", systemName: "waveform", tint: Theme.accent, level: session.micLevel,
+          // the toolbar pill names the device only, the same while paused and playing: a label
+          // that grows when the book plays pushes the Mac toolbar's buttons into its overflow menu
+          label: ListeningLabel.text(microphone: session.microphone, echoCancellation: session.echoCancellation, detailed: false),
+          shortLabel: "Listening", systemName: "waveform", tint: Theme.accent, level: liveLevel,
           accessory: detailed ? nil : .symbol("chevron.down"), compact: detailed)
       case .starting:
         StatusPill(label: "Preparing voice commands…", shortLabel: "Preparing…", systemName: "hourglass", tint: Theme.textSecondary, compact: detailed)

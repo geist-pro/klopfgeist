@@ -32,7 +32,25 @@ class PlaybackService : MediaSessionService() {
         )
         session = MediaSession.Builder(this, RemotePlayer(app.graph.engine.player) { app.graph.remote.press(it) })
             .setSessionActivity(open)
+            .setCallback(Gate())
             .build()
+    }
+
+    /**
+     * Next starts a microphone recording and previous discards a comment, so only this app and trusted
+     * controllers (the system: lock screen, notification, headset and car buttons) get them. Any other
+     * installed app that connects can still play and pause.
+     */
+    @OptIn(UnstableApi::class)
+    private inner class Gate : MediaSession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            if (controller.packageName == packageName || controller.isTrusted) return super.onConnect(session, controller)
+            val commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                .remove(Player.COMMAND_SEEK_TO_NEXT).remove(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM).remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailablePlayerCommands(commands).build()
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

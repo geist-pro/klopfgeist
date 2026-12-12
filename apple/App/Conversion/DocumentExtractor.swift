@@ -40,7 +40,7 @@ enum DocumentExtractor {
 
   static func extract(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> Result {
     let stem = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "_", with: " ")
-    let doc: SourceDocument
+    var doc: SourceDocument
     var pages = 0
     var usedOCR = false
     switch url.pathExtension.lowercased() {
@@ -56,6 +56,9 @@ enum DocumentExtractor {
         usedOCR = true
         doc = try await ocr(pdf, fallbackTitle: metaTitle ?? stem, progress: progress)
       }
+      // a font without a ToUnicode map reads "signi!cant": repaired from the document's words and the spell checker
+      let extracted = doc
+      doc = await MainActor.run { extracted.repairingBrokenLigatures(isKnown: SpellingVocabulary.isWord) }
     case "txt", "md", "markdown":
       guard let s = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else {
         throw ExtractError.unreadable
@@ -119,5 +122,25 @@ enum DocumentExtractor {
       progress(Double(i + 1) / Double(pdf.pageCount) * 0.9)
     }
     return SourceDocument(title: title ?? fallbackTitle, blocks: blocks)
+  }
+}
+
+/// Words the system spell checker knows in English or German (for repairing broken ligatures).
+@MainActor
+enum SpellingVocabulary {
+  static func isWord(_ word: String) -> Bool {
+    #if canImport(UIKit)
+      let checker = UITextChecker()
+      let range = NSRange(location: 0, length: (word as NSString).length)
+      return ["en_US", "de_DE"].contains { language in
+        UITextChecker.availableLanguages.contains(language)
+          && checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language).location == NSNotFound
+      }
+    #else
+      return ["en", "de"].contains { language in
+        NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
+          .location == NSNotFound
+      }
+    #endif
   }
 }

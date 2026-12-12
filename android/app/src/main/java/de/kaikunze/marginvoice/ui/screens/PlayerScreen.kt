@@ -182,7 +182,7 @@ fun PlayerScreen(
                         // one leading edge for text, status and controls
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Status(session) { showListenProblem = true }
-                            CommandHint(session, settings.commandLanguage)
+                            CommandHint(session, settings.commandLanguage, settings.stopStartsComment)
                         }
                         Spacer(Modifier.height(18.dp))
                         BookScrubber(book, session, time)
@@ -409,15 +409,17 @@ internal fun Status(
 
 /** What can be said right now, in the command language. */
 @Composable
-private fun CommandHint(session: SessionHost, language: VoiceCommand.Language) {
+private fun CommandHint(session: SessionHost, language: VoiceCommand.Language, stopStartsComment: Boolean) {
     if (session.listenState != ListenState.Listening) return
     val p = Theme.palette
+    val pause = if (stopStartsComment) VoiceCommand.PAUSE else VoiceCommand.STOP
+    val comment = if (stopStartsComment) VoiceCommand.STOP else VoiceCommand.COMMENT
     fun say(c: VoiceCommand) = "“${VoiceCommand.phrases(language)[c]?.firstOrNull()?.let(::spelled) ?: c.name.lowercase()}”"
     val parts = when {
-        session.isRecording -> listOf(say(VoiceCommand.RESUME) to "save", say(VoiceCommand.CANCEL) to "discard")
+        session.isRecording -> listOf(say(VoiceCommand.RESUME) to "save, play on", say(VoiceCommand.DONE) to "save", say(VoiceCommand.CANCEL) to "discard")
         session.isBookmarkOpen -> listOf(say(VoiceCommand.MARK) to "end the passage here")
-        session.engine.isPlaying -> listOf(say(VoiceCommand.STOP) to "comment", say(VoiceCommand.MARK) to "bookmark", say(VoiceCommand.BACK) to "15 s back")
-        else -> listOf(say(VoiceCommand.RESUME) to "play")
+        session.engine.isPlaying -> listOf(say(pause) to "pause", say(comment) to "comment", say(VoiceCommand.MARK) to "bookmark")
+        else -> listOf(say(VoiceCommand.RESUME) to "play", say(comment) to "comment", say(VoiceCommand.HELP) to "list commands")
     }
     Text(
         buildAnnotatedString {

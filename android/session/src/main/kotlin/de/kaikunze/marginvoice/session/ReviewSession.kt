@@ -143,6 +143,9 @@ class ReviewSession(
     /** The book finished. Return the next book to open and play, or null. */
     var onBookFinished: (suspend () -> ReviewBook?)? = null
 
+    /** Another app interrupted the audio and has not given it back. */
+    private var interrupted = false
+
     val isRecording: Boolean get() = machine.state is ReviewMachine.State.Recording
     val isPlaying: Boolean get() = player.isPlaying
 
@@ -179,6 +182,13 @@ class ReviewSession(
     /** Microphone time the recording began: the end of "stop" heard after it is not the comment. */
     private var recordingMicStart = Double.POSITIVE_INFINITY
     private var heardSpeechWhileRecording = false
+    /**
+     * Where the first word the recognizer heard in the running comment starts (microphone time):
+     * a comment ended by "bookmark" is kept only when something was said before it.
+     */
+    private var firstWordWhileRecording: Double? = null
+    /** Where the command that is being acted on started (microphone time). */
+    private var commandMicStart: Double? = null
     /** Microphone time anything was last heard, by the energy detector or the recognizer. */
     private var lastSpeechEvidence = 0.0
     private var otherAudioAtRecordingStart = false
@@ -432,7 +442,11 @@ class ReviewSession(
         lastSpeechEvidence = 0.0
         lastMicProgressMic = 0.0
         lastMicProgressAt = now()
-        if (recordingFile != null) recordingMicStart = 0.0
+        if (recordingFile != null) {
+            recordingMicStart = 0.0
+            // what was said before the restart is on the old timeline: it counts as said
+            if (firstWordWhileRecording != null) firstWordWhileRecording = Double.NEGATIVE_INFINITY
+        }
         trace.record(TraceEvent.Kind.MicrophoneRestarted, now())
     }
 
@@ -440,7 +454,8 @@ class ReviewSession(
 
     /** Brings the microphone back when it failed to start or stopped delivering audio. */
     private fun watchMicrophone(snap: MicrophoneSnapshot) {
-        if (book == null || !wantsMicrophone() || pump != null) return
+        // Restarting it would take the audio back from the app that interrupted the book and stop that app.
+        if (book == null || !wantsMicrophone() || pump != null || interrupted) return
         val t = now()
         if (listenState is ListenState.Unavailable) {
             // a failed start (another app held the microphone) is tried again now and then
@@ -451,7 +466,10 @@ class ReviewSession(
             forceRebuild()
             return
         }
-        if (!plan.capture) return
+        // letting go of the microphone can fail (the system refuses a session change in the
+        // background); the plan in force then still has one, but nobody wants it back
+        val n = needs
+        if (!plan.capture || !(n.recording || n.voiceCommands && !n.listeningPaused)) return
         if (snap.micTime != lastMicProgressMic) {
             lastMicProgressMic = snap.micTime
             lastMicProgressAt = t
@@ -480,6 +498,7 @@ class ReviewSession(
             is PlayerEvent.PlayingChanged -> {
                 val playing = event.playing
                 pausedSince = if (playing) null else now()
+                if (playing) interrupted = false
                 if (playing) {
                     if (!hasPlayed) {
                         hasPlayed = true
@@ -496,18 +515,25 @@ class ReviewSession(
             }
             PlayerEvent.Finished -> scope.launch { bookFinished() }
             PlayerEvent.InterruptionBegan -> {
+                // another app has the audio now: its end, or the book playing again, gives the microphone back
+                interrupted = true
                 // a phone call while recording: keep what was said
                 if (!isRecording) return
                 note("Audio interrupted: comment saved", accepted = true)
                 dispatch(ReviewMachine.Event.CommentAbandoned(save = true))
             }
             PlayerEvent.InterruptionEnded -> {
+                interrupted = false
                 if (book == null || !wantsMicrophone()) return
                 forceRebuild()
             }
             PlayerEvent.MediaServicesReset -> {
                 if (book == null) return
                 forceRebuild()
+            }
+            is PlayerEvent.Failed -> {
+                note("Playback failed: ${event.why}", accepted = false)
+                errorMessage = "The book could not be played: ${event.why}"
             }
         }
     }
@@ -517,11 +543,16 @@ class ReviewSession(
             is CaptureEvent.Hypothesis -> {
                 val h = event.hypothesis
                 val mic = capture.snapshot().micTime
-                trace.record(TraceEvent.Kind.Hypothesis(h, mic), now())
+                trace.record(TraceEvent.Kind.Hypothesis(h.forTrace, mic), now())
                 h.words.maxOfOrNull { it.end }?.let { end ->
                     lastSpeechEvidence = max(lastSpeechEvidence, end)
                     // the recognizer hears speech the energy detector can miss (a quiet headset microphone)
                     if (isRecording && end > recordingMicStart) heardSpeechWhileRecording = true
+                }
+                if (isRecording) {
+                    h.words.map { it.start }.filter { it >= recordingMicStart }.minOrNull()?.let { start ->
+                        firstWordWhileRecording = min(firstWordWhileRecording ?: start, start)
+                    }
                 }
                 handle(detector.hypothesis(h, mic, detectorContext()))
             }
@@ -543,6 +574,12 @@ class ReviewSession(
                     note("Audio device ${if (event.reason == AudioCoordinator.RouteReason.DEVICE_ARRIVED) "connected" else "disconnected"}", accepted = true)
                 }
                 schedule(coordinator.routeChanged(event.route, event.reason, now()))
+            }
+            is CaptureEvent.RecordingFailed -> {
+                // ended now, with what was recorded (endRecording tells the user how much), not when "continue" is said
+                if (!isRecording) return
+                note("Recording failed: ${event.why}", accepted = false)
+                dispatch(ReviewMachine.Event.CommentAbandoned(save = true))
             }
             is CaptureEvent.Failed -> {
                 note("Microphone failed: ${event.why}", accepted = false)
@@ -590,9 +627,9 @@ class ReviewSession(
                     val c = outcome.candidate
                     // the other app's speech may be what was heard, and starting the book would cut it off
                     if (otherAudio.isPlaying && !player.isPlaying) {
-                        if (isRecording && (c.command == VoiceCommand.RESUME || c.command == VoiceCommand.CANCEL)) {
+                        if (isRecording && c.command in CommandDetector.Context.recordingCommands) {
                             note("“${c.text}” ends the comment; another app is playing, so the book stays paused", accepted = true)
-                            dispatch(ReviewMachine.Event.CommentAbandoned(save = c.command == VoiceCommand.RESUME))
+                            dispatch(ReviewMachine.Event.CommentAbandoned(save = c.command != VoiceCommand.CANCEL))
                         } else {
                             note("Ignored “${c.text}” (another app is playing)", accepted = false)
                         }
@@ -600,10 +637,12 @@ class ReviewSession(
                     }
                     val bookTime = bookTime(atMic = c.start)
                     note("“${c.text}” → ${c.command.rawValue} at ${clockText(bookTime)}", accepted = true)
-                    dispatch(
-                        ReviewMachine.Event.Command(c.command),
-                        time = if (c.command == VoiceCommand.STOP || c.command == VoiceCommand.MARK) bookTime else null,
-                    )
+                    commandMicStart = c.start
+                    try {
+                        dispatch(ReviewMachine.Event.Command(c.command), time = if (c.command in ANCHORED) bookTime else null)
+                    } finally {
+                        commandMicStart = null
+                    }
                 }
             }
         }
@@ -630,6 +669,7 @@ class ReviewSession(
         machine.settings = machine.settings.copy(
             reactionOffset = settings.reactionOffset,
             resumeRewind = settings.resumeRewind,
+            stopStartsComment = settings.stopStartsComment,
             // the on-screen button is not a headset: two quick taps are two taps
             remoteDebounce = if (debounced) ReviewMachine.Settings().remoteDebounce else 0.0,
         )
@@ -663,6 +703,16 @@ class ReviewSession(
                 beginRecording()
             }
             is ReviewMachine.Effect.FinishRecording -> endRecording(effect.save)
+            ReviewMachine.Effect.FinishRecordingIfSpoken -> {
+                // words that began clearly before the command are the comment
+                val first = firstWordWhileRecording
+                // By button there is no spoken command to tell from the comment, and with voice commands off no
+                // recognizer gives words at all: then what the microphone heard decides.
+                val command = commandMicStart
+                val spoken = if (first != null) command == null || first < command - 0.2 else command == null && heardSpeechWhileRecording
+                if (!spoken) note("Nothing said before the command: no comment", accepted = true)
+                endRecording(spoken)
+            }
             is ReviewMachine.Effect.AddBookmark -> {
                 val book = book ?: return
                 saved(book.addBookmark(effect.at), "bookmark")
@@ -690,6 +740,10 @@ class ReviewSession(
                 val german = settings.commandLanguage == VoiceCommand.Language.GERMAN
                 player.announce(if (german) "Tempo ${effect.text}" else "Speed ${effect.text}", if (german) "de-DE" else "en-US")
             }
+            ReviewMachine.Effect.AnnounceHelp -> {
+                val language = settings.commandLanguage
+                player.announce(VoiceCommand.help(language, settings.stopStartsComment), if (language == VoiceCommand.Language.GERMAN) "de-DE" else "en-US")
+            }
         }
     }
 
@@ -699,7 +753,10 @@ class ReviewSession(
         val book = book ?: return
         recordingStarted = now()
         heardSpeechWhileRecording = false
+        firstWordWhileRecording = null
         otherAudioAtRecordingStart = otherAudio.isPlaying
+        // a comment started by button while listening was paused still ends with "continue"
+        isListeningPaused = false
         // commands spoken before the comment are not its end
         detector.forget(capture.snapshot().micTime)
         detectorContext()
@@ -714,7 +771,7 @@ class ReviewSession(
                 pump?.join()
                 // "continue" or "cancel" while the microphone was starting: nothing to record
                 if (!isRecording || recordingFile != null || this@ReviewSession.book !== book || !job.isActive) return@launch
-                val file = if (plan.capture) book.newRecordingFile() else null
+                val file = if (plan.capture) book.newRecordingFile(recordingAnchor) else null
                 if (file == null) {
                     errorMessage = "Recording needs microphone access."
                     dispatch(ReviewMachine.Event.CommentAbandoned(save = false))
@@ -853,6 +910,8 @@ class ReviewSession(
         saved(book.savePosition(player.duration), "position")
         note("Finished “${book.title}”", accepted = true)
         val next = onBookFinished?.invoke()
+        // another book opened, the book closed, or played again while "Up next" was spoken: that stands
+        if (this.book !== book || player.isPlaying) return
         if (next == null) {
             // nothing more to hear: nothing to say either
             pauseListening("the book ended")
@@ -908,6 +967,8 @@ class ReviewSession(
         const val LONGEST_COMMENT_THAT_PLAYS_ON = 120.0
         const val NOTHING_SAID_LIMIT = 20.0
         const val LONGEST_COMMENT = 300.0
+        /** Commands that act on the moment they were said, not on when they were recognized. */
+        private val ANCHORED = setOf(VoiceCommand.STOP, VoiceCommand.COMMENT, VoiceCommand.MARK)
 
         fun describe(why: CommandDetector.Rejection): String = when (why) {
             CommandDetector.Rejection.NOT_ISOLATED -> "not said on its own"

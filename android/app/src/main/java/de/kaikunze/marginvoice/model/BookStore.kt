@@ -8,10 +8,12 @@ import android.util.Log
 import de.kaikunze.marginvoice.core.BookFiles
 import de.kaikunze.marginvoice.core.BookPackage
 import de.kaikunze.marginvoice.core.ChapterMark
+import de.kaikunze.marginvoice.core.CommentRecord
 import de.kaikunze.marginvoice.core.Mp4Chapters
 import de.kaikunze.marginvoice.core.NarrationText
 import de.kaikunze.marginvoice.core.TimingSidecar
 import de.kaikunze.marginvoice.core.VoiceCommand
+import de.kaikunze.marginvoice.voice.CommentRecorder
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -84,6 +86,54 @@ class BookStore(val baseDir: File, private val library: Library, private val pro
      * At launch: removes folders of conversions cut off by a crash or kill (no book
      * refers to them, and they hold no recorded comments).
      */
+    /**
+     * At launch: comments whose recording the app did not get to save (it was killed or crashed while recording)
+     * become comments, from the recorder's journal or the finished recording. Returns how many.
+     */
+    fun recoverRecordings(
+        encode: (pcm: ShortArray, sampleRate: Int, dest: File) -> Unit = { pcm, rate, dest ->
+            de.kaikunze.marginvoice.audio.AacEncoder(dest, rate, bitRate = 48_000).apply { write(pcm); close() }
+        },
+    ): Int {
+        var recovered = 0
+        for (book in library.books.toList()) {
+            val dir = commentsDir(book)
+            for (note in dir.listFiles { f -> f.name.endsWith(".pending") }.orEmpty()) {
+                val recording = File(note.path.removeSuffix(".pending"))
+                val journal = CommentRecorder.journalFile(recording)
+                try {
+                    // saved after all (the note outlived it)
+                    if (book.comments.any { it.audioFile == recording.name }) continue
+                    val anchor = runCatching { note.readText().trim().toDouble() }.getOrNull()
+                    val duration = CommentRecorder.readJournal(journal)?.takeIf { it.first.isNotEmpty() }?.let { (pcm, rate) ->
+                        // the .m4a was never finished: the journal becomes it
+                        runCatching { recording.delete(); encode(pcm, rate, recording) }.getOrNull()?.let { pcm.size.toDouble() / rate }
+                    } ?: runCatching { probe.probe(recording).duration }.getOrNull()
+                    if (anchor == null || duration == null || duration <= 0.3) {
+                        recording.delete()
+                        continue
+                    }
+                    book.comments.add(
+                        Comment(
+                            kind = CommentRecord.Kind.COMMENT, mediaTime = anchor, estimatedOffset = null, confidence = 0.0,
+                            chapter = book.chapterTitle(anchor), audioFile = recording.name, duration = duration,
+                        ),
+                    )
+                    recovered++
+                } finally {
+                    note.delete()
+                    journal.delete()
+                }
+            }
+            // a journal whose recording was saved (its note is gone) but not deleted when the app ended
+            for (j in dir.listFiles { f -> f.name.endsWith(".journal.pcm") }.orEmpty()) {
+                if (!File(j.path.removeSuffix(".journal.pcm") + ".pending").exists()) j.delete()
+            }
+        }
+        if (recovered > 0 && !library.save()) Log.e(TAG, "recovered comments could not be saved")
+        return recovered
+    }
+
     fun removeLeftovers() {
         val known = library.books.map { it.folder }.toSet()
         for (folder in baseDir.listFiles().orEmpty()) {
@@ -137,9 +187,25 @@ class BookStore(val baseDir: File, private val library: Library, private val pro
      */
     suspend fun importInbox(files: List<File>, defaultRate: Double): List<Book> {
         val packages = files.filter { BookFiles.extension(it.name) == BookPackage.EXTENSION }
-        val unpacked = packages.map { f -> importPackage(ImportSource.of(f)).also { f.delete() } }
-        val ready = BookFiles.sortInbox(files - packages.toSet()) { it.name }.audiobookFiles
-        if (ready.isEmpty()) return unpacked
+        val failed = ArrayList<String>()
+        val unpacked = packages.mapNotNull { f ->
+            try {
+                importPackage(ImportSource.of(f)).also { f.delete() }
+            } catch (e: ImportError) {
+                // kept for the user under another name, so it is not tried (and failed) on every return to the app
+                f.renameTo(File(f.parentFile, f.name + ".unreadable"))
+                failed.add(e.message ?: f.name)
+                null
+            }
+        }
+        val books = unpacked + importInboxAudiobooks(files - packages.toSet(), defaultRate)
+        if (failed.isNotEmpty()) throw ImportError(failed.joinToString("\n"))
+        return books
+    }
+
+    private suspend fun importInboxAudiobooks(files: List<File>, defaultRate: Double): List<Book> {
+        val ready = BookFiles.sortInbox(files) { it.name }.audiobookFiles
+        if (ready.isEmpty()) return emptyList()
         val books = importAudiobooks(ready.map { ImportSource.of(it) }, defaultRate)
         val groups = BookFiles.group(ready) { it.name }.books
         for (file in groups.flatMap { listOfNotNull(it.audio, it.text, it.timing) }) {
@@ -151,7 +217,7 @@ class BookStore(val baseDir: File, private val library: Library, private val pro
             runCatching { if (!pdf.renameTo(dest)) { pdf.copyTo(dest, overwrite = true); pdf.delete() } }
                 .onFailure { Log.e(TAG, "inbox pdf: ${it.message}") }
         }
-        return unpacked + books
+        return books
     }
 
     // Packages
@@ -212,6 +278,15 @@ class BookStore(val baseDir: File, private val library: Library, private val pro
             }
             return book
         }
+        try {
+            return mergePackage(existing, unpacked, dir)
+        } finally {
+            withContext(Dispatchers.IO) { dir.deleteRecursively() }
+        }
+    }
+
+    /** The comments of a package for a book that is already here: the ones it lacks, and the newer of both. */
+    private suspend fun mergePackage(existing: Book, unpacked: BookPackage.Unpacked, dir: File): Book {
         val text = withContext(Dispatchers.IO) { narration(existing) }
         for (c in unpacked.comments) {
             val mine = existing.comments.firstOrNull { it.id.toString().equals(c.id, ignoreCase = true) }
@@ -227,8 +302,7 @@ class BookStore(val baseDir: File, private val library: Library, private val pro
             }
         }
         library.adopt(existing)
-        library.save()
-        withContext(Dispatchers.IO) { dir.deleteRecursively() }
+        if (!library.save()) throw ImportError("The library could not be saved.")
         return existing
     }
 
@@ -318,5 +392,8 @@ class BookStore(val baseDir: File, private val library: Library, private val pro
 
     companion object {
         private const val TAG = "BookStore"
+
+        /** The note written when a comment's recording starts: the media time it belongs at. */
+        fun pendingNote(recording: File) = File(recording.path + ".pending")
     }
 }

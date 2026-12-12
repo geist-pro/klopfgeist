@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import MarginVoiceCore
 import MarginVoiceSession
@@ -91,7 +92,7 @@ struct SessionBookTests {
 
   @Test func aCommentIsStoredLikeTheArchivedAppDid() async throws {
     let (wrapped, book) = try await makeBook()
-    let url = try #require(book.newRecordingURL())
+    let url = try #require(book.newRecordingURL(at: 60))
     #expect(url.deletingLastPathComponent() == store.commentsURL(wrapped.book))
     #expect(url.lastPathComponent.hasPrefix("comment-") && url.pathExtension == "m4a")
     try "sound".write(to: url, atomically: true, encoding: .utf8)
@@ -118,11 +119,51 @@ struct SessionBookTests {
 
   @Test func aDiscardedRecordingIsRemoved() async throws {
     let (wrapped, book) = try await makeBook()
-    let url = try #require(book.newRecordingURL())
+    let url = try #require(book.newRecordingURL(at: 60))
     try "sound".write(to: url, atomically: true, encoding: .utf8)
     book.discardRecording(url)
     #expect(!FileManager.default.fileExists(atPath: url.path))
     #expect(wrapped.book.comments.isEmpty)
+  }
+
+  /// Quit, killed or crashed while recording: the comment had no entry yet. At the next launch it becomes one,
+  /// at the place it was spoken.
+  @Test func aRecordingTheAppDidNotSaveBecomesACommentAtTheNextLaunch() async throws {
+    let (wrapped, book) = try await makeBook()
+    let url = try #require(book.newRecordingURL(at: 42))
+    try writeTone(to: url, seconds: 1)
+
+    #expect(store.recoverRecordings(context: context) == 1)
+    let comment = try #require(wrapped.book.comments.first)
+    #expect(comment.mediaTime == 42)
+    #expect(abs(comment.duration - 1) < 0.1)
+    #expect(comment.transcriptStatus == .pending)
+    #expect(!FileManager.default.fileExists(atPath: BookStore.PendingRecording.url(for: url).path))
+    // and only once
+    #expect(store.recoverRecordings(context: context) == 0)
+    await processed()
+  }
+
+  @Test func aSavedOrDiscardedRecordingLeavesNothingToRecover() async throws {
+    let (wrapped, book) = try await makeBook()
+    let saved = try #require(book.newRecordingURL(at: 10))
+    try writeTone(to: saved, seconds: 1)
+    #expect(book.addComment(at: 10, audio: saved, duration: 1))
+    let discarded = try #require(book.newRecordingURL(at: 20))
+    try writeTone(to: discarded, seconds: 1)
+    book.discardRecording(discarded)
+    #expect(store.recoverRecordings(context: context) == 0)
+    #expect(wrapped.book.comments.count == 1)
+    await processed()
+  }
+
+  private func writeTone(to url: URL, seconds: Double) throws {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(16_000 * seconds))!
+    buffer.frameLength = buffer.frameCapacity
+    for i in 0..<Int(buffer.frameLength) { buffer.floatChannelData![0][i] = Float(sin(Double(i) * 0.1) * 0.3) }
+    let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1])
+    try file.write(from: buffer)
   }
 
   @Test func aBookmarkAndThenAPassage() async throws {

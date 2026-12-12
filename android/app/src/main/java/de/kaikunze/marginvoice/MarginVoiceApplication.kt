@@ -21,6 +21,7 @@ import de.kaikunze.marginvoice.voice.AnchorRefiner
 import de.kaikunze.marginvoice.voice.CommentProcessor
 import de.kaikunze.marginvoice.voice.FileTranscriber
 import de.kaikunze.marginvoice.voice.AndroidAudioCapture
+import de.kaikunze.marginvoice.voice.PermissionBroker
 import de.kaikunze.marginvoice.voice.SessionHost
 import de.kaikunze.marginvoice.voice.VoskModels
 import kotlinx.coroutines.MainScope
@@ -46,12 +47,16 @@ class AppGraph(context: Context) {
     val library = Library(File(context.filesDir, "library.json")).apply { load() }
     val store = BookStore(File(context.filesDir, "Books"), library)
     /** `MainScope()` is `Dispatchers.Main`, which queues: the review session relies on that. */
-    val engine = ExoBookPlayer(context, ownCommunicationMode = { settings.useHeadsetMicrophone })
+    val engine = ExoBookPlayer(context, ownCommunicationMode = { capture.holdsCommunicationDevice })
     val remote = MediaSessionRemote(engine)
     val models = VoskModels(context)
     private val transcriber = FileTranscriber(context, models)
     private val refiner = AnchorRefiner(transcriber)
     val capture = AndroidAudioCapture(context, models, scope, echoCancellationEnabled = { settings.echoCancellation })
+    /** Files handed to the app ("Open with", "Share", the pickers) that wait for the screen to take them. */
+    val requests = de.kaikunze.marginvoice.ui.AppRequests()
+    /** The microphone dialog, shown by whichever Activity is on screen. */
+    val permissions = PermissionBroker().also { broker -> capture.requestPermission = { broker.request() } }
     val processor = CommentProcessor(store, library, settings, scope, object : CommentProcessor.Engines {
         override suspend fun transcribe(file: File, language: VoiceCommand.Language, vocabulary: List<String>): String {
             // a comment just recorded is still being finished on the recorder's thread
@@ -78,7 +83,10 @@ class AppGraph(context: Context) {
     init {
         library.onSaved = { sync.libraryChanged() }
         if (library.loadError == null) sync.syncSoon()
-        if (library.loadError == null) store.removeLeftovers()
+        if (library.loadError == null) {
+            store.removeLeftovers()
+            store.recoverRecordings()
+        }
         ExportBuilder.removeTemporaryFiles(context.cacheDir)
     }
 }

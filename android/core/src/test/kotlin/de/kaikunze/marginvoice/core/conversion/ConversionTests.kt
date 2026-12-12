@@ -101,6 +101,16 @@ class ACMPaperTests {
 }
 
 class PlainTextDocumentTests {
+    /** A plain-text print (lines padded with spaces, as `cupsfilter` makes them): all prose is read, and a plain "References" line ends it (Mac runs, 2026-11-29). */
+    @Test fun aPlainTextPrintIsReadInFull() {
+        val doc = pdfDocument("plain_print", "plain")
+        val text = Narrator.narrationText(Narrator.segments(doc, "en"))
+        for (s in listOf("Normal sentence first.", "and here it ends", "must be read aloud as well", "this sentence must not be lost")) {
+            assertTrue("missing: $s", text.contains(s))
+        }
+        assertFalse(text.contains("never read aloud"))
+    }
+
     @Test fun headingsNeedNoBlankLine() {
         val doc = SourceDocument.fromPlainText("# Title\nIntro line.\n## Methods\nWe did it\nlike this.\n- one\n  more\n* two", "x", markdown = true)
         assertEquals("Title", doc.title)

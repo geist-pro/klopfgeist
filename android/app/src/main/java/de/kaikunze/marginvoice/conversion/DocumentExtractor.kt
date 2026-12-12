@@ -13,6 +13,7 @@ import de.kaikunze.marginvoice.core.conversion.PdfLine
 import de.kaikunze.marginvoice.core.conversion.PdfLineBuilder
 import de.kaikunze.marginvoice.core.conversion.RtfText
 import de.kaikunze.marginvoice.core.conversion.SourceDocument
+import de.kaikunze.marginvoice.core.conversion.repairingBrokenLigatures
 import java.io.File
 import java.io.StringWriter
 import java.nio.charset.CharacterCodingException
@@ -51,7 +52,8 @@ object DocumentExtractor {
                     if (textChars <= 200 * maxOf(1, pages) / 4) {
                         throw ExtractError("This PDF has no text layer (a scan). Scanned PDFs can't be read on Android yet.")
                     }
-                    PdfLayoutAnalyzer.document(lines, pages, metaTitle ?: stem)
+                    // a font without a ToUnicode map reads "signi!cant": repaired from the document's own words
+                    PdfLayoutAnalyzer.document(lines, pages, metaTitle ?: stem).repairingBrokenLigatures { false }
                 }
             }
             "txt", "md", "markdown" -> SourceDocument.fromPlainText(readText(file), stem, markdown = BookFiles.extension(file.name) != "txt")

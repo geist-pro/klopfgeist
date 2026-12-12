@@ -27,7 +27,14 @@ enum FileTranscriber {
       }
       return parts.joined(separator: " ")
     }
-    let file = try AVAudioFile(forReading: url)
+    let file: AVAudioFile
+    do {
+      file = try AVAudioFile(forReading: url)
+    } catch {
+      // an unreadable recording: the collector would otherwise wait for results for ever
+      collector.cancel()
+      throw error
+    }
     let context = AnalysisContext()
     if !vocabulary.isEmpty { context.contextualStrings[.general] = vocabulary }
     let analyzer: SpeechAnalyzer

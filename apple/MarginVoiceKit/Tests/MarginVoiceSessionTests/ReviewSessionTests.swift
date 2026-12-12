@@ -15,7 +15,7 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(30)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(1.5)
     rig.hear([("unclear", 0.6, 0.1)], final: true)
     await rig.pass(0.7)
@@ -50,7 +50,7 @@ struct ReviewSessionTests {
     #expect(rig.player.calls.last { $0.hasPrefix("seek") } == "seek 26.9")
   }
 
-  @Test func stopCommentContinue() async {
+  @Test func commentSpeakContinue() async {
     let rig = Rig(route: Rig.airPods)
     await rig.open()
     #expect(rig.session.listenState == .listening)
@@ -58,7 +58,7 @@ struct ReviewSessionTests {
     await rig.pass(30)
     #expect(rig.state == "playing")
 
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(0.5)
     #expect(rig.state == "recording")
     #expect(!rig.player.isPlaying)
@@ -73,19 +73,19 @@ struct ReviewSessionTests {
     #expect(rig.state == "playing")
     #expect(rig.player.isPlaying)
     #expect(rig.book.comments.count == 1)
-    // anchored a reaction time before "stop" was said
+    // anchored a reaction time before "comment" was said
     let anchor = try! #require(rig.book.comments.first?.time)
     #expect(abs(anchor - (30 - 0.35 - 1.5)) < 0.3, "anchor \(anchor)")
     #expect(rig.session.flash?.kind == .comment)
   }
 
-  @Test func stopIsHeardWithoutTheEnergyDetector() async {
+  @Test func commentIsHeardWithoutTheEnergyDetector() async {
     // AirPods: no `.speech` event ever arrives. The old pipeline dropped the command silently.
     let rig = Rig(route: Rig.airPods)
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(10)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(0.5)
     #expect(rig.state == "recording")
   }
@@ -96,7 +96,7 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(10)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(2)
     rig.hear([("too", 1.6, 1.4), ("vague", 1.4, 1.0), ("continue", 0.45, 0.05)])
     await rig.pass(0.7)
@@ -109,7 +109,7 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(10)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(2)
     rig.hear([("we", 0.9, 0.7), ("should", 0.7, 0.45), ("continue", 0.45, 0.05)])
     await rig.pass(1)
@@ -122,13 +122,109 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(10)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(2)
     rig.say("cancel")
     await rig.pass(0.8)
     #expect(rig.state == "playing")
     #expect(rig.book.comments.isEmpty)
     #expect(rig.book.discarded == 1)
+  }
+
+  @Test func stopOnlyPauses() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(10)
+    rig.say("stop")
+    await rig.pass(0.8)
+    #expect(rig.state == "paused")
+    #expect(!rig.player.isPlaying)
+    #expect(rig.capture.recording == nil)
+    await rig.pass(10)
+    #expect(rig.book.comments.isEmpty && rig.book.discarded == 0)
+  }
+
+  @Test func stopStartsACommentWhenTheSettingSaysSo() async {
+    let rig = Rig(route: Rig.airPods)
+    var settings = SessionSettings()
+    settings.stopStartsComment = true
+    rig.session.settings = settings
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(10)
+    rig.say("stop")
+    await rig.pass(0.8)
+    #expect(rig.state == "recording")
+  }
+
+  @Test func doneSavesTheCommentAndTheBookStaysPaused() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(10)
+    rig.say("comment")
+    await rig.pass(2)
+    rig.hear([("axis", 1.6, 1.4), ("unlabeled", 1.4, 1.0)], final: true)
+    await rig.pass(0.7)
+    rig.say("done")
+    await rig.pass(0.8)
+    #expect(rig.state == "paused")
+    #expect(!rig.player.isPlaying)
+    #expect(rig.book.comments.count == 1)
+  }
+
+  @Test func bookmarkAfterSpeakingKeepsTheComment() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(10)
+    rig.say("comment")
+    await rig.pass(2)
+    rig.hear([("check", 1.6, 1.4), ("this", 1.4, 1.0)], final: true)
+    await rig.pass(0.7)
+    rig.say("bookmark")
+    await rig.pass(0.8)
+    #expect(rig.state == "playing")
+    #expect(rig.book.comments.count == 1)
+    #expect(rig.book.bookmarks.count == 1)
+  }
+
+  @Test func bookmarkRightAfterCommentIsOnlyABookmark() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(10)
+    rig.say("comment")
+    await rig.pass(1)
+    rig.say("bookmark")
+    await rig.pass(0.8)
+    #expect(rig.state == "playing")
+    #expect(rig.book.comments.isEmpty)
+    #expect(rig.book.bookmarks.count == 1)
+  }
+
+  @Test func playSaidInACommentIsPartOfIt() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(10)
+    rig.say("comment")
+    await rig.pass(2)
+    rig.say("play")
+    await rig.pass(1)
+    #expect(rig.state == "recording")
+  }
+
+  @Test func helpPausesAndSaysTheCommands() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(10)
+    rig.say("help")
+    await rig.pass(0.8)
+    #expect(rig.state == "paused")
+    #expect(rig.player.calls.contains { $0.hasPrefix("say ") && $0.contains("comment to record") })
   }
 
   // MARK: Headset buttons
@@ -155,7 +251,7 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(10)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(2)
     rig.remote.press(.pause)  // ear detection
     await rig.pass(3)
@@ -188,7 +284,7 @@ struct ReviewSessionTests {
     await rig.pass(5)
     // the old app rebuilt it on the first Play, and a "stop" said in that second was lost
     #expect(rig.capture.captureRebuilds == 1)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(0.5)
     #expect(rig.state == "recording")
     #expect(rig.capture.captureRebuilds == 1)
@@ -222,7 +318,7 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(2)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(1)
     let during = rig.capture.captureRebuilds
     rig.capture.route = Rig.airPods
@@ -277,7 +373,7 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(10)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(22)
     #expect(rig.state == "paused")
     #expect(rig.book.comments.isEmpty)
@@ -292,7 +388,7 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(10)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(1)
     // the energy detector hears nothing on this headset: its silence only grows
     rig.capture.silence = 60
@@ -312,7 +408,7 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(10)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(2)
     rig.hear([("note", 0.5, 0.1)], final: true)
     await rig.pass(2)
@@ -323,6 +419,62 @@ struct ReviewSessionTests {
   }
 
   // MARK: Listening only while the book is in use
+
+  @Test func continueEndsACommentStartedByButton() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(10)
+    rig.session.commentButton()
+    await rig.pass(1.5)
+    #expect(rig.state == "recording")
+    rig.hear([("this", 0.9, 0.7), ("is", 0.7, 0.6), ("unclear", 0.6, 0.1)], final: true)
+    await rig.pass(0.7)
+    rig.say("continue")
+    await rig.pass(0.8)
+    #expect(rig.state == "playing")
+    #expect(rig.book.comments.count == 1)
+  }
+
+  @Test func continueEndsAButtonCommentStartedWhileListeningWasPaused() async {
+    var settings = SessionSettings()
+    settings.stopListeningAfter = 1
+    let rig = Rig(route: Rig.airPods, settings: settings)
+    await rig.open()
+    await rig.pass(61)
+    #expect(rig.session.isListeningPaused)
+    rig.session.commentButton()
+    await rig.pass(1.5)
+    #expect(rig.state == "recording")
+    #expect(rig.capture.applied.last?.plan.recognize == true)
+    rig.hear([("this", 0.9, 0.7), ("is", 0.7, 0.6), ("unclear", 0.6, 0.1)], final: true)
+    await rig.pass(0.7)
+    rig.say("continue")
+    await rig.pass(0.8)
+    #expect(rig.state == "playing")
+    #expect(rig.book.comments.count == 1)
+  }
+
+  @Test func aMicrophoneNobodyWantsIsNotRestarted() async {
+    // From a trace: listening stopped for another app, letting go of the microphone failed
+    // (the system refused the session change in the background), and the session then
+    // restarted a microphone it did not want every 5 s for an hour.
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(5)
+    rig.session.togglePlay()
+    await rig.pass(1)
+    rig.capture.otherAudio = true
+    rig.capture.failsToApply = "The operation couldn’t be completed."
+    await rig.pass(5)
+    #expect(rig.session.isListeningPaused)
+    // the adapter stopped the microphone before the session change failed
+    rig.capture.isRunning = false
+    let attempts = rig.capture.applyAttempts
+    await rig.pass(60)
+    #expect(rig.capture.applyAttempts - attempts <= 1, "\(rig.capture.applyAttempts - attempts) more attempts")
+  }
 
   @Test func aPausedBookStopsListeningAndPlayListensAgain() async {
     var settings = SessionSettings()
@@ -371,6 +523,26 @@ struct ReviewSessionTests {
     #expect(rig.capture.applied.last?.plan.capture == false)
   }
 
+  /// With voice commands off no recognizer runs, so no words are known; what the microphone heard decides.
+  @Test func theBookmarkButtonKeepsACommentSpokenWithVoiceCommandsOff() async {
+    var settings = SessionSettings()
+    settings.voiceCommandsEnabled = false
+    let rig = Rig(settings: settings)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(5)
+    rig.session.commentButton()
+    await rig.pass(1)
+    rig.capture.onEvent?(.speech(active: true, micTime: rig.capture.micTime))
+    await rig.pass(2)
+    rig.capture.onEvent?(.speech(active: false, micTime: rig.capture.micTime))
+    await rig.pass(0.5)
+    rig.session.addBookmark()
+    await rig.pass(0.5)
+    #expect(rig.book.comments.count == 1)
+    #expect(rig.book.bookmarks.count == 1)
+  }
+
   @Test func withoutPermissionTheBookStillPlays() async {
     let rig = Rig()
     rig.capture.microphonePermission = .denied
@@ -407,6 +579,54 @@ struct ReviewSessionTests {
     }
     #expect(rig.capture.captureRebuilds == before + 1)
     #expect(rig.logText.contains("Microphone stalled"))
+  }
+
+  /// Another app took the audio (music started from Control Center): the microphone stops with it. Restarting it
+  /// would activate the audio session again and stop that app; the end of the interruption brings it back.
+  @Test func anInterruptedMicrophoneIsNotTakenBack() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(5)
+    let before = rig.capture.captureRebuilds
+    rig.player.onEvent?(.interruptionBegan)
+    for _ in 0..<100 {
+      rig.clock.time += 0.1
+      rig.session.tick()
+      await rig.session.idle()
+    }
+    #expect(rig.capture.captureRebuilds == before)
+    rig.player.onEvent?(.interruptionEnded)
+    await rig.session.idle()
+    #expect(rig.capture.captureRebuilds == before + 1)
+  }
+
+  /// The recording could not be written further (storage full): the comment ends then, with what was
+  /// recorded, instead of the user talking on into nothing until they say "continue".
+  @Test func aRecordingThatFailsEndsTheCommentAtOnce() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(5)
+    rig.say("comment")
+    await rig.pass(3)
+    rig.capture.recordingError = "No space left"
+    rig.capture.onEvent?(.recordingFailed("No space left"))
+    await rig.pass(0.5)
+    #expect(rig.state == "paused")
+    #expect(rig.book.comments.count == 1)
+    #expect(rig.session.errorMessage?.contains("No space left") == true)
+  }
+
+  /// The book could not be played (a damaged file, the audio hardware refused): said, not just silence.
+  @Test func aPlaybackFailureIsShown() async {
+    let rig = Rig()
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(1)
+    rig.player.onEvent?(.failed("The file is damaged"))
+    await rig.pass(0.2)
+    #expect(rig.session.errorMessage?.contains("The file is damaged") == true)
   }
 
   @Test func aResetWhileTheMicrophoneIsBeingSetUpStillRebuildsIt() async {
@@ -456,7 +676,7 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(10)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(2)
     rig.hear([("we", 0.9, 0.7), ("should", 0.7, 0.45), ("continue", 0.45, 0.05)])
     await rig.pass(2)
@@ -466,11 +686,54 @@ struct ReviewSessionTests {
     let recorded = rig.session.trace.events.compactMap { event -> String? in
       if case .outcome(let o) = event.kind { o } else { nil }
     }
-    #expect(recorded == ["fire stop “stop”", "reject notIsolated “continue”", "fire resume “continue”"])
+    #expect(recorded == ["fire comment “comment”", "reject notIsolated “continue”", "fire resume “continue”"])
     // what a tester exports from Settings is enough to reproduce it
     let exported = TraceRecorder.parse(jsonLines: rig.session.trace.jsonLines())
     #expect(exported.count == rig.session.trace.events.count)
     #expect(TraceReplay.detectorOutcomes(exported) == recorded)
+  }
+
+  /// The trace is written to disk all the time; a dictated comment (a review of an unpublished paper) is not its business.
+  @Test func theTraceKeepsCommandsButNotWhatWasDictated() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(10)
+    rig.say("comment")
+    await rig.pass(2)
+    rig.hear([("the", 1.6, 1.4), ("baseline", 1.4, 1.0), ("is", 1.0, 0.9), ("untuned.", 0.9, 0.5)], final: true)
+    await rig.pass(1)
+    rig.say("continue")
+    await rig.pass(1)
+
+    let lines = rig.session.trace.jsonLines()
+    #expect(!lines.contains("baseline"))
+    #expect(!lines.contains("untuned"))
+    let recorded = rig.session.trace.events.compactMap { event -> String? in
+      if case .outcome(let o) = event.kind { o } else { nil }
+    }
+    #expect(recorded == ["fire comment “comment”", "fire resume “continue”"])
+    #expect(TraceReplay.detectorOutcomes(TraceRecorder.parse(jsonLines: lines)) == recorded)
+  }
+
+  /// While "Up next" is spoken the user opens another book: that one stays, the next one does not take over.
+  @Test func aBookOpenedDuringUpNextStays() async {
+    let rig = Rig()
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(1)
+    let next = FakeBook()
+    let chosen = FakeBook()
+    rig.session.onBookFinished = {
+      await rig.session.open(chosen)
+      return next
+    }
+    rig.player.onEvent?(.finished)
+    // the session hands over in a task of its own
+    for _ in 0..<50 { await Task.yield() }
+    await rig.pass(1)
+    #expect(rig.logText.contains("Finished"))
+    #expect(rig.session.book === chosen)
   }
 
   @Test func aPassageEndWithoutItsBookmarkIsNotConfirmed() async {
@@ -502,7 +765,7 @@ struct ReviewSessionTests {
     await rig.open()
     rig.session.togglePlay()
     await rig.pass(10)
-    rig.say("stop")
+    rig.say("comment")
     await rig.pass(3)
     rig.session.close()
     await rig.session.idle()

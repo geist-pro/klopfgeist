@@ -10,6 +10,11 @@ data class AudioRoute(
     val input: Port?,
     /** A microphone other than the built-in one could be chosen (AirPods, a headset, a car). */
     val headsetMicrophoneAvailable: Boolean = false,
+    /**
+     * That microphone records in high quality over Bluetooth (AirPods Pro 2 and later on iOS 26):
+     * using it keeps the book in full quality. Android reports false.
+     */
+    val headsetMicrophoneHighQuality: Boolean = false,
 ) {
     @Serializable
     enum class Port {
@@ -133,7 +138,7 @@ data class AudioPlan(
                 capture = capture,
                 recognize = capture && listen,
                 echoCancellation = cancel,
-                allowHeadsetCallMicrophone = capture && needs.useHeadsetMicrophone,
+                allowHeadsetCallMicrophone = capture && (needs.useHeadsetMicrophone || route.headsetMicrophoneHighQuality),
                 bookAudible = capture && route.microphoneHearsBook,
             )
         }
@@ -188,16 +193,6 @@ class AudioCoordinator(var policy: Policy = Policy()) {
     private var uncovering = false
     private var toggles: List<Double> = emptyList()
 
-    /** The book closed: start over. */
-    fun reset() {
-        needs = AudioNeeds()
-        route = AudioRoute.builtIn
-        applied = AudioPlan.inactive
-        echoCancellationAllowed = true
-        routeDue = null
-        uncovering = false
-        toggles = emptyList()
-    }
 
     /**
      * The session wants something else (a book opened, play, a comment started…).

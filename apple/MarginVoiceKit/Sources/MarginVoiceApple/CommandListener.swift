@@ -27,12 +27,16 @@ final class CommandListener: @unchecked Sendable {
 
   /// Returns the name of the recognizer in use.
   @discardableResult
-  func start(locale: Locale, inputFormat: AVAudioFormat, onResult: @escaping @Sendable (Hypothesis, Int) -> Void) async throws -> String {
+  /// `onEnded` is called when the recognizer stops by itself (an error, its model evicted), not after `stop()`.
+  func start(
+    locale: Locale, inputFormat: AVAudioFormat, onResult: @escaping @Sendable (Hypothesis, Int) -> Void,
+    onEnded: @escaping @Sendable (String) -> Void = { _ in }
+  ) async throws -> String {
     await stop()
     var lastError: any Error = SpeechSetupError.unsupportedLocale(locale.identifier)
     for recognizer in await SpeechAssets.candidates(for: locale, live: true) {
       do {
-        try await start(recognizer, inputFormat: inputFormat, onResult: onResult)
+        try await start(recognizer, inputFormat: inputFormat, onResult: onResult, onEnded: onEnded)
         return recognizer.name
       } catch {
         lastError = error
@@ -42,9 +46,13 @@ final class CommandListener: @unchecked Sendable {
     throw lastError
   }
 
-  private func start(_ recognizer: Recognizer, inputFormat: AVAudioFormat, onResult: @escaping @Sendable (Hypothesis, Int) -> Void) async throws {
+  private func start(
+    _ recognizer: Recognizer, inputFormat: AVAudioFormat, onResult: @escaping @Sendable (Hypothesis, Int) -> Void,
+    onEnded: @escaping @Sendable (String) -> Void
+  ) async throws {
     let module = recognizer.module
-    try await SpeechAssets.installAssets(for: module)
+    // not installed: the session tries again later (it reports the recognizer as unavailable meanwhile)
+    guard try await SpeechAssets.assetsReady(for: module) else { throw SpeechSetupError.downloading }
     guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module], considering: inputFormat) else {
       throw SpeechSetupError.noAudioFormat
     }
@@ -58,6 +66,7 @@ final class CommandListener: @unchecked Sendable {
 
     let results = recognizer.results
     let task = Task { [weak self] in
+      var failure: String?
       do {
         for try await r in results where !r.text.isEmpty {
           guard let (origin, epoch) = self?.currentOrigin() else { continue }
@@ -65,7 +74,13 @@ final class CommandListener: @unchecked Sendable {
           // "stop" or "continue" is read from the gap between words
           onResult(RecognizerWords.hypothesis(runs: r.runs, text: r.text, start: r.start, end: r.end, origin: origin, isFinal: r.isFinal), epoch)
         }
-      } catch {}
+      } catch {
+        failure = error.localizedDescription
+      }
+      // stop() cancels this task first: only a recognizer that ended by itself is reported. Unreported,
+      // the microphone kept running and "stop" was ignored until something else rebuilt it.
+      guard !Task.isCancelled else { return }
+      onEnded(failure.map { "Speech recognition stopped: \($0)" } ?? "Speech recognition stopped")
     }
     lock.withLock {
       self.converter = AVAudioConverter(from: inputFormat, to: format)
@@ -91,8 +106,9 @@ final class CommandListener: @unchecked Sendable {
       resultsTask = nil
       return (a, t)
     }
-    await analyzer?.cancelAndFinishNow()
+    // the task first, so the end of its results does not read as the recognizer failing
     task?.cancel()
+    await analyzer?.cancelAndFinishNow()
   }
 
   /// The tap was reinstalled: microphone time starts at zero again, while the

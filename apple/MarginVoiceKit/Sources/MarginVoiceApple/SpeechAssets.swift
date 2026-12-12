@@ -5,11 +5,13 @@ import os
 public enum SpeechSetupError: LocalizedError {
   case unsupportedLocale(String)
   case noAudioFormat
+  case downloading
 
   public var errorDescription: String? {
     switch self {
     case .unsupportedLocale(let id): "On-device speech recognition is not available for \(id)."
     case .noAudioFormat: "Speech recognition could not use the microphone format."
+    case .downloading: "Speech recognition for this language is being downloaded. Voice commands start when it is ready."
     }
   }
 }
@@ -54,6 +56,27 @@ public enum SpeechAssets {
     log.info("recognizers for \(locale.identifier): \(result.map(\.name).joined(separator: ", "))")
     return result
   }
+
+  /// Whether the module's assets are installed. When they are not, their download starts in the background
+  /// (once) and this returns false at once: waiting for it held up every other change to the audio setup,
+  /// and a comment started meanwhile recorded nothing until the download ended.
+  public static func assetsReady(for module: any SpeechModule) async throws -> Bool {
+    guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) else { return true }
+    let key = String(describing: module)
+    guard await downloads.begin(key) else { return false }
+    Task.detached {
+      try? await request.downloadAndInstall()
+      await downloads.end(key)
+    }
+    return false
+  }
+
+  private actor Downloads {
+    private var running = Set<String>()
+    func begin(_ key: String) -> Bool { running.insert(key).inserted }
+    func end(_ key: String) { running.remove(key) }
+  }
+  private static let downloads = Downloads()
 
   public static func installAssets(for module: any SpeechModule) async throws {
     if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {

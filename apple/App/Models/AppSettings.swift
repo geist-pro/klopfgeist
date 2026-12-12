@@ -13,9 +13,9 @@ final class AppSettings {
   var commandLanguage: VoiceCommand.Language { didSet { defaults.set(commandLanguage.rawValue, forKey: "commandLanguage") } }
   /// Language comments are spoken in (transcription locale).
   var commentLanguage: CommentLanguage { didSet { defaults.set(commentLanguage.rawValue, forKey: "commentLanguage") } }
-  /// Seconds subtracted from the "stop" time to anchor what you just heard.
+  /// Seconds subtracted from the "comment" time to anchor what you just heard.
   var reactionOffset: Double { didSet { defaults.set(reactionOffset, forKey: "reactionOffset") } }
-  /// After a comment, play on from this many seconds before "stop" was said.
+  /// After a comment, play on from this many seconds before "comment" was said.
   var resumeRewind: Double { didSet { defaults.set(resumeRewind, forKey: "resumeRewind") } }
   /// End a comment after `silenceTimeout` of silence; otherwise only "continue" (or a tap) ends it.
   var endCommentOnSilence: Bool { didSet { defaults.set(endCommentOnSilence, forKey: "endCommentOnSilence") } }
@@ -23,6 +23,8 @@ final class AppSettings {
   var silenceTimeout: Double { didSet { defaults.set(silenceTimeout, forKey: "silenceTimeout") } }
   var defaultRate: Double { didSet { defaults.set(defaultRate, forKey: "defaultRate") } }
   /// Use the car or headset microphone (Bluetooth HFP). Lowers book audio quality.
+  /// "Stop" starts a comment, as in the first versions; otherwise it only pauses and "comment" records.
+  var stopStartsComment: Bool { didSet { defaults.set(stopStartsComment, forKey: "stopStartsComment") } }
   var useHeadsetMicrophone: Bool { didSet { defaults.set(useHeadsetMicrophone, forKey: "useHeadsetMicrophone") } }
   var keepScreenAwake: Bool { didSet { defaults.set(keepScreenAwake, forKey: "keepScreenAwake") } }
   var colorTheme: ColorTheme { didSet { defaults.set(colorTheme.rawValue, forKey: "colorTheme") } }
@@ -70,6 +72,7 @@ final class AppSettings {
     resumeRewind = defaults.object(forKey: "resumeRewind") as? Double ?? 2
     defaultRate = defaults.object(forKey: "defaultRate") as? Double ?? 1.0
     useHeadsetMicrophone = defaults.object(forKey: "useHeadsetMicrophone") as? Bool ?? false
+    stopStartsComment = defaults.object(forKey: "stopStartsComment") as? Bool ?? false
     keepScreenAwake = defaults.object(forKey: "keepScreenAwake") as? Bool ?? true
     showDebugLog = defaults.object(forKey: "showDebugLog") as? Bool ?? false
     // Version 2 of the look made GEIST dark the default: move everyone to it once.

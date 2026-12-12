@@ -88,8 +88,11 @@ class SyncEngineTests {
         addedAt = "2026-10-29T10:00:00.000Z", audioFile = "book.m4b", duration = 100.0, id = bookId,
         position = position, title = "Cuddle-fish", updatedAt = updatedAt,
     )
+    /** A comment id is a UUID; the tests name comments by one hex digit. */
+    private fun cid(label: String) = "00000000-0000-4000-8000-00000000000$label"
+
     private fun comment(id: String, transcript: String, at: String = "2026-10-29T10:01:00.000Z") = PackagedComment(
-        audioFile = "comment-$id.m4a", createdAt = at, id = id, kind = "comment", mediaTime = 12.0,
+        audioFile = "comment-$id.m4a", createdAt = at, id = cid(id), kind = "comment", mediaTime = 12.0,
         transcript = transcript, transcriptStatus = "done", updatedAt = at,
     )
 
@@ -112,13 +115,13 @@ class SyncEngineTests {
         phone.sync()
         assertEquals("AUDIO", File(phone.local.dir, "$bookId/book.m4b").readText())
         assertEquals("VOICE", File(phone.local.dir, "$bookId/comments/comment-A.m4a").readText())
-        assertEquals("the baseline is never tuned", phone.local.comments.getValue(bookId).getValue("A").transcript)
+        assertEquals("the baseline is never tuned", phone.local.comments.getValue(bookId).getValue(cid("A")).transcript)
 
-        phone.local.deleteComment(bookId, "A")
+        phone.local.deleteComment(bookId, cid("A"))
         phone.local.add(bookId, comment("B", "question: why fish"), audio = "V2")
         phone.sync()
         pixel.sync()
-        assertEquals(setOf("B"), pixel.local.comments.getValue(bookId).keys)
+        assertEquals(setOf(cid("B")), pixel.local.comments.getValue(bookId).keys)
         assertTrue("Books/$bookId/comments/comment-A.m4a" !in store.files)
 
         // nothing changed: nothing is read again
@@ -167,6 +170,92 @@ class SyncEngineTests {
         assertEquals(1, a.local.books.size)
     }
 
+    /**
+     * The comments folder went missing in the store (moved or cleared on the server, or the book was
+     * deleted elsewhere and uploaded again from here). The comments this device holds are the only copies.
+     */
+    @Test fun aMissingCommentsFolderLosesNoCommentInLaterSyncs() = runTest {
+        val store = MemoryFolder()
+        val a = Device(store)
+        a.local.add(book(), audio = "AUDIO")
+        a.local.add(bookId, comment("A", "keep me"), audio = "VOICE")
+        a.sync()
+        store.delete("Books/$bookId/comments")
+
+        a.local.add(bookId, comment("B", "a new one"), audio = "V2")
+        a.sync()
+        assertTrue("Books/$bookId/comments/${cid("A")}.json" in store.files)
+
+        // the new comment brought the folder back: the old one is not "deleted in the store"
+        assertEquals(0, a.sync().deleted)
+        assertEquals(setOf(cid("A"), cid("B")), a.local.comments.getValue(bookId).keys)
+    }
+
+    /**
+     * A comment uploaded without its recording (it could not be finished, or was lost) must not stop every
+     * later sync on the other devices at the same place.
+     */
+    @Test fun aRecordingMissingInTheStoreDoesNotStopTheSync() = runTest {
+        val store = MemoryFolder()
+        val a = Device(store)
+        val b = Device(store)
+        a.local.add(book(), audio = "AUDIO")
+        a.local.add(bookId, comment("A", "lost voice"), audio = "VOICE")
+        a.local.add(bookId, comment("B", "fine"), audio = "V2")
+        a.sync()
+        store.delete("Books/$bookId/comments/comment-A.m4a")
+
+        b.sync()
+        assertEquals(setOf(cid("A"), cid("B")), b.local.comments.getValue(bookId).keys)
+        assertEquals("V2", File(b.local.dir, "$bookId/comments/comment-B.m4a").readText())
+    }
+
+    /** A book whose audio is not (yet) in the store is skipped until it is, and stops nothing else. */
+    @Test fun aBookWithoutItsAudioInTheStoreWaits() = runTest {
+        val store = MemoryFolder()
+        val a = Device(store)
+        val b = Device(store)
+        a.local.add(book(), audio = "AUDIO")
+        a.sync()
+        store.delete("Books/$bookId/book.m4b")
+
+        assertEquals(0, b.sync().downloaded)
+        assertTrue(b.local.books.isEmpty())
+        // the device that has it does not take the gap for a deletion, and puts the audio back
+        assertEquals(0, a.sync().deleted)
+        assertEquals(1, a.local.books.size)
+        a.local.add(book("2026-10-30T10:00:00.000Z", position = 5.0), audio = "AUDIO")
+        a.sync()
+        b.sync()
+        assertEquals(1, b.local.books.size)
+    }
+
+    private val fourIds = (1..4).map { "6F1C2B4A-0D1E-4F00-9A8B-1C2D3E4F5A6$it" }
+
+    /**
+     * A store still filling (an iCloud container after a sign-in) lists only some of the books. Most of the books
+     * known from the last sync gone at once is a store that is not all there yet, not a deletion.
+     */
+    @Test fun aStoreMissingMostBooksAtOnceDeletesNothing() = runTest {
+        val store = MemoryFolder()
+        val a = Device(store)
+        for (id in fourIds) a.local.add(book().copy(id = id), audio = "AUDIO")
+        a.sync()
+        for (id in fourIds.drop(1)) store.delete("Books/$id")
+        assertEquals(0, a.sync().deleted)
+        assertEquals(4, a.local.books.size)
+    }
+
+    /** One book deleted on another device is still a deletion. */
+    @Test fun oneBookGoneFromTheStoreIsDeleted() = runTest {
+        val store = MemoryFolder()
+        val a = Device(store)
+        for (id in fourIds) a.local.add(book().copy(id = id), audio = "AUDIO")
+        a.sync()
+        store.delete("Books/${fourIds[0]}")
+        assertEquals(1, a.sync().deleted)
+    }
+
     @Test fun anUnreadableCommentIsNotADeletion() = runTest {
         val store = MemoryFolder()
         val a = Device(store)
@@ -174,9 +263,9 @@ class SyncEngineTests {
         a.local.add(book(), audio = "AUDIO")
         a.local.add(bookId, comment("A", "keep me"), audio = "VOICE")
         a.sync(); b.sync()
-        store.put("Books/$bookId/comments/A.json", "not json")
+        store.put("Books/$bookId/comments/${cid("A")}.json", "not json")
         b.sync()
-        assertEquals(setOf("A"), b.local.comments.getValue(bookId).keys)
+        assertEquals(setOf(cid("A")), b.local.comments.getValue(bookId).keys)
     }
 
     @Test fun deletedBookLeavesTheStoreAndOtherDevices() = runTest {

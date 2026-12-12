@@ -207,7 +207,7 @@ struct PlayerView: View {
       // one leading edge for text, status and controls
       VStack(alignment: .leading, spacing: 4) {
         ListeningStatusView()
-        CommandHint(session: session, language: settings.commandLanguage)
+        CommandHint(session: session, language: settings.commandLanguage, stopStartsComment: settings.stopStartsComment)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       PlayerScrubber(book: book)
@@ -220,7 +220,8 @@ struct PlayerView: View {
   /// Play (or Pause) under the left thumb, Comment under the right; while recording they
   /// become Cancel and Continue. Each says the voice command that does the same.
   private var transportRow: some View {
-    let stop = phrase(.stop), resume = phrase(.resume), cancel = phrase(.cancel)
+    let stop = phrase(settings.stopStartsComment ? .pause : .stop), resume = phrase(.resume), cancel = phrase(.cancel)
+    let comment = phrase(settings.stopStartsComment ? .stop : .comment)
     return HStack(spacing: 8) {
       if session.isRecording {
         WideControlButton(
@@ -239,7 +240,7 @@ struct PlayerView: View {
           edged: session.isPlaying, hint: session.isPlaying ? "Pauses the book" : "Plays the book", startsMedia: !session.isPlaying
         ) { session.togglePlay() }
         WideControlButton(
-          systemName: "mic.fill", label: "Comment", detail: "starts recording", fill: Theme.record, foreground: Theme.onAccent,
+          systemName: "mic.fill", label: "Comment", detail: "say \(comment)", fill: Theme.record, foreground: Theme.onAccent,
           hint: "Pauses the book and records a spoken comment here", inputLabels: ["Comment", "Record"]
         ) { session.commentButton() }
       }
@@ -499,6 +500,7 @@ private struct UpNextLine: View {
 private struct CommandHint: View {
   let session: SessionHost
   let language: VoiceCommand.Language
+  var stopStartsComment = false
 
   var body: some View {
     if case .listening = session.listenState, !session.isListeningPaused {
@@ -511,13 +513,13 @@ private struct CommandHint: View {
 
   private var parts: [(symbol: String, command: VoiceCommand, does: String)] {
     if session.isRecording {
-      [("play.fill", .resume, "saves"), ("xmark", .cancel, "discards")]
+      [("play.fill", .resume, "saves, plays on"), ("checkmark", .done, "saves"), ("xmark", .cancel, "discards")]
     } else if session.isBookmarkOpen {
       [("bookmark.fill", .mark, "ends the passage here")]
     } else if session.isPlaying {
-      [("pause.fill", .stop, "comment"), ("bookmark", .mark, "bookmark"), ("gobackward.15", .back, "15 s back")]
+      [("pause.fill", stopStartsComment ? .pause : .stop, "pauses"), ("mic.fill", stopStartsComment ? .stop : .comment, "comment"), ("bookmark", .mark, "bookmark")]
     } else {
-      [("play.fill", .resume, "plays")]
+      [("play.fill", .resume, "plays"), ("mic.fill", stopStartsComment ? .stop : .comment, "comment"), ("questionmark.circle", .help, "lists commands")]
     }
   }
 

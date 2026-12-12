@@ -141,10 +141,13 @@ class FileTranscriber(private val context: Context, private val models: VoskMode
         }
     }
 
+    /** One thread for the support answers (a new executor per comment left a thread behind each time). */
+    private val supportCallbacks = Executors.newSingleThreadExecutor { Thread(it, "speech-support").apply { isDaemon = true } }
+
     /** The language must be installed on the device; asks for the download once when it isn't. */
     private suspend fun ensureLanguage(recognizer: SpeechRecognizer, language: VoiceCommand.Language) {
         val support = suspendCancellableCoroutine<RecognitionSupport?> { cont ->
-            recognizer.checkRecognitionSupport(intent(language), Executors.newSingleThreadExecutor(), object : RecognitionSupportCallback {
+            recognizer.checkRecognitionSupport(intent(language), supportCallbacks, object : RecognitionSupportCallback {
                 override fun onSupportResult(recognitionSupport: RecognitionSupport) { if (cont.isActive) cont.resume(recognitionSupport) }
                 override fun onError(error: Int) { if (cont.isActive) cont.resume(null) }
             })

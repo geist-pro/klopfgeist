@@ -13,6 +13,7 @@ import de.kaikunze.marginvoice.core.indexAt
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 import java.time.Instant
 import java.util.UUID
 
@@ -138,6 +139,8 @@ class Library(private val file: File) {
 
     /** Set when the file could not be read; nothing is saved then, so the stored comments stay. */
     var loadError: String? = null
+    /** Set when the library had to be opened from the copy of the save before (the file was damaged). */
+    var loadWarning: String? = null
         private set
 
     /** Newest first, like the iOS `@Query(sort: \Book.addedAt, order: .reverse)`. */
@@ -157,17 +160,39 @@ class Library(private val file: File) {
     fun load() {
         books.clear()
         loadError = null
-        if (!file.exists()) return
+        loadWarning = null
+        if (!file.exists() && !backup.exists()) return
         try {
-            val stored = json.decodeFromString(StoredLibrary.serializer(), file.readText())
-            require(stored.version <= VERSION) { "library version ${stored.version} is newer than this app" }
-            books.addAll(stored.books.map { it.toBook() })
+            books.addAll(read(file))
             remember()
-        } catch (e: Exception) {
-            books.clear()
+        } catch (e: NewerLibrary) {
             loadError = "Could not open the library: ${e.message}"
+        } catch (e: Exception) {
+            // Damaged on disk: the save before this one is kept for exactly that. The damaged file stays aside.
+            val previous = runCatching { read(backup) }.getOrNull()
+            if (previous == null) {
+                books.clear()
+                loadError = "Could not open the library: ${e.message}"
+                return
+            }
+            if (file.exists()) file.copyTo(File(file.parentFile, file.name + ".damaged"), overwrite = true)
+            books.addAll(previous)
+            remember()
+            loadWarning = "The library file was damaged. Klopfgeist opened the copy from the save before it: " +
+                "the last change to a book or comment may be missing."
         }
     }
+
+    private class NewerLibrary(message: String) : Exception(message)
+
+    private fun read(f: File): List<Book> {
+        val stored = json.decodeFromString(StoredLibrary.serializer(), f.readText())
+        if (stored.version > VERSION) throw NewerLibrary("library version ${stored.version} is newer than this app")
+        return stored.books.map { it.toBook() }
+    }
+
+    /** The library as of the save before the last one. */
+    private val backup get() = File(file.parentFile, file.name + ".bak")
 
     /** The stored form of every book and comment as last saved (without `updatedAt`), to see what changed. */
     private val saved = HashMap<UUID, Any>()
@@ -204,7 +229,13 @@ class Library(private val file: File) {
         val stored = StoredLibrary(VERSION, books.map { StoredBook.from(it) })
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(json.encodeToString(StoredLibrary.serializer(), stored))
+        // on disk before the rename, so a power cut leaves either the old file or the new one, not a torn one
+        FileOutputStream(tmp).use { out ->
+            out.write(json.encodeToString(StoredLibrary.serializer(), stored).toByteArray())
+            out.fd.sync()
+        }
+        // the file it replaces stays as the backup that load() falls back to
+        if (file.exists()) file.copyTo(backup, overwrite = true)
         if (!tmp.renameTo(file)) error("rename failed")
         remember()
     }.isSuccess.also { if (it) onSaved?.invoke() }

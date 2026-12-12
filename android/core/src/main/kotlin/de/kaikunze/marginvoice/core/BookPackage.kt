@@ -45,9 +45,25 @@ object BookPackage {
     fun decodeBook(s: String): PackagedBook = json.decodeFromString(PackagedBook.serializer(), s).also {
         require(it.format <= FORMAT) { "the book was written by a newer Klopfgeist (format ${it.format})" }
         listOfNotNull(it.audioFile, it.textFile, it.timingFile, it.sourceFile).forEach(::checkFileName)
+        checkId(it.id)
+        checkDates(it.addedAt, it.updatedAt)
     }
     fun decodeComment(s: String): PackagedComment =
-        json.decodeFromString(PackagedComment.serializer(), s).also { c -> c.audioFile?.let(::checkFileName) }
+        json.decodeFromString(PackagedComment.serializer(), s).also { c ->
+            c.audioFile?.let(::checkFileName)
+            checkId(c.id)
+            checkDates(c.createdAt, c.updatedAt)
+        }
+
+    /** Ids become the UUIDs of the library; one that is not threw there and stopped the whole sync. */
+    private fun checkId(id: String) {
+        require(id.length == 36 && runCatching { java.util.UUID.fromString(id) }.isSuccess) { "not a valid id ($id)" }
+    }
+
+    /** The dates decide which change wins; one that does not parse threw there and stopped the whole sync. */
+    private fun checkDates(vararg dates: String) {
+        for (d in dates) require(runCatching { Instant.parse(d) }.isSuccess) { "not a valid date ($d)" }
+    }
 
     /**
      * The file names in a package or in the sync store become paths inside the book's folder: a shared

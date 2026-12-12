@@ -43,12 +43,19 @@ class ReviewMachine(var settings: Settings = Settings()) {
         data class Beep(val earcon: Earcon) : Effect
         data class StartRecording(val anchor: Double) : Effect
         data class FinishRecording(val save: Boolean) : Effect
+        /**
+         * Keeps the comment only when something was said before the command that ended it
+         * ("…unclear figure. Bookmark." keeps it, "comment", "bookmark" does not).
+         */
+        data object FinishRecordingIfSpoken : Effect
         data class AddBookmark(val at: Double) : Effect
         /** Extends the open bookmark to a passage ending here. */
         data class CloseBookmark(val at: Double) : Effect
         data class SetRate(val rate: Double) : Effect
         data object RestartSentence : Effect
         data class Announce(val text: String) : Effect
+        /** Say which commands work now (`VoiceCommand.help`). */
+        data object AnnounceHelp : Effect
     }
 
     data class Settings(
@@ -66,6 +73,8 @@ class ReviewMachine(var settings: Settings = Settings()) {
          * a second transport button within this time is the same press.
          */
         val remoteDebounce: Double = 0.3,
+        /** "Stop" starts a comment, as in the first versions, instead of only pausing. */
+        val stopStartsComment: Boolean = false,
     )
 
     private data class Stamp(val time: Double, val wall: Double)
@@ -134,9 +143,8 @@ class ReviewMachine(var settings: Settings = Settings()) {
         }
         if (s !is State.Recording) pausedByRemoteWhileRecording = false
         // start a comment
-        if ((s == State.Playing && (command == VoiceCommand.STOP || button == RemoteButton.NEXT || event == Event.CommentButton)) ||
-            (s == State.Paused && (button == RemoteButton.NEXT || event == Event.CommentButton))
-        ) {
+        val startsComment = command == VoiceCommand.COMMENT || (s == State.Playing && settings.stopStartsComment && command == VoiceCommand.STOP)
+        if ((s == State.Playing || s == State.Paused) && (startsComment || button == RemoteButton.NEXT || event == Event.CommentButton)) {
             val anchor = maxOf(0.0, time - if (s == State.Playing) settings.reactionOffset else 0.0)
             state = State.Recording(anchor)
             stoppedAt = time
@@ -159,26 +167,39 @@ class ReviewMachine(var settings: Settings = Settings()) {
                 state = State.Playing
                 return listOf(Effect.FinishRecording(true), Effect.Beep(Earcon.RECORD_SAVED), Effect.SeekToSentence(resumePoint), Effect.Play)
             }
+            // finish it, and the book stays paused
+            if (command == VoiceCommand.DONE) {
+                state = State.Paused
+                return listOf(Effect.FinishRecording(true), Effect.Beep(Earcon.RECORD_SAVED), Effect.SeekToSentence(resumePoint))
+            }
             if (command == VoiceCommand.CANCEL || button == RemoteButton.PREVIOUS) {
                 state = State.Playing
                 return listOf(Effect.FinishRecording(false), Effect.Beep(Earcon.RECORD_DISCARDED), Effect.SeekToSentence(resumePoint), Effect.Play)
             }
-            // "stop", then "mark this": a bookmark, not a comment
+            // "bookmark" ends the comment (kept when something was said) and bookmarks where it began
             if (command == VoiceCommand.MARK) {
                 state = State.Playing
                 openBookmark = Stamp(s.anchor, now)
-                return listOf(Effect.FinishRecording(false), Effect.AddBookmark(s.anchor), Effect.Beep(Earcon.BOOKMARK), Effect.SeekToSentence(resumePoint), Effect.Play)
+                return listOf(Effect.FinishRecordingIfSpoken, Effect.AddBookmark(s.anchor), Effect.Beep(Earcon.BOOKMARK), Effect.SeekToSentence(resumePoint), Effect.Play)
             }
             return emptyList() // everything else is part of the comment
         }
         // transport
-        if (s == State.Paused && (command == VoiceCommand.RESUME || button == RemoteButton.PLAY || button == RemoteButton.PLAY_PAUSE)) {
+        if (s == State.Paused && (command == VoiceCommand.RESUME || command == VoiceCommand.PLAY || button == RemoteButton.PLAY || button == RemoteButton.PLAY_PAUSE)) {
             state = State.Playing
             return listOf(Effect.Play)
         }
-        if (s == State.Playing && (button == RemoteButton.PAUSE || button == RemoteButton.PLAY_PAUSE)) {
+        if (s == State.Playing && (command == VoiceCommand.STOP || command == VoiceCommand.PAUSE || button == RemoteButton.PAUSE || button == RemoteButton.PLAY_PAUSE)) {
             state = State.Paused
             return listOf(Effect.Pause)
+        }
+        // the list of commands is not said over the book
+        if (command == VoiceCommand.HELP) {
+            if (s == State.Playing) {
+                state = State.Paused
+                return listOf(Effect.Pause, Effect.AnnounceHelp)
+            }
+            return listOf(Effect.AnnounceHelp)
         }
         if (command == VoiceCommand.BACK || button == RemoteButton.PREVIOUS) {
             var step = settings.backStep

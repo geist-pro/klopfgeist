@@ -67,6 +67,10 @@ final class SessionHost {
   // The player is not observable: these follow it ten times a second, and at once after every control.
   private(set) var isPlaying = false
   private(set) var currentTime: Double = 0
+  /// The chapter at `currentTime`, set only when it changes: the Mac title bar shows it,
+  /// and a toolbar item that observes `currentTime` makes AppKit rebuild the whole
+  /// toolbar ten times a second (the buttons flicker).
+  private(set) var chapterTitle: String?
   private(set) var duration: Double = 0
   private(set) var rate: Double = 1
 
@@ -86,6 +90,16 @@ final class SessionHost {
     player.onEarcon = { earcon in Self.haptic(for: earcon) }
     review.onBookFinished = { [weak self] in await self?.nextBook() }
     trackSettings()
+    // Quitting while a comment records: closing the book ends the recording and saves the comment.
+    // Without this the comment had no entry yet and its recording was left behind unfinished.
+    #if os(macOS)
+      let willTerminate = NSApplication.willTerminateNotification
+    #else
+      let willTerminate = UIApplication.willTerminateNotification
+    #endif
+    NotificationCenter.default.addObserver(forName: willTerminate, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.close() }
+    }
     #if os(iOS)
       NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated {
@@ -161,6 +175,7 @@ final class SessionHost {
     s.useHeadsetMicrophone = settings.useHeadsetMicrophone
     s.reactionOffset = settings.reactionOffset
     s.resumeRewind = settings.resumeRewind
+    s.stopStartsComment = settings.stopStartsComment
     s.endCommentOnSilence = settings.endCommentOnSilence
     s.silenceTimeout = settings.silenceTimeout
     s.stopListeningAfter = settings.stopListeningAfter
@@ -350,6 +365,8 @@ final class SessionHost {
     }
     let time = player.liveTime
     if time != currentTime { currentTime = time }
+    let chapter = book?.chapterTitle(at: time)
+    if chapter != chapterTitle { chapterTitle = chapter }
     if player.duration != duration { duration = player.duration }
     if player.rate != rate { rate = player.rate }
     if review.flash != lastFlash {

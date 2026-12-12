@@ -40,11 +40,12 @@
     },
     {
       "name": "a volatile guess that never becomes final is still decided",
+      "why": "Nothing but the command was heard in the guess, so it was said on its own: it fires once the wait for final words is over (it used to be rejected as drawn out). Field trace (iPad, AirPods, 2026-11-27).",
       "context": {"policy": "listening"},
       "steps": [
         {"at": 8.1, "approximate": true, "words": [["Continue", 0.3, 8.09]]},
         {"at": 9.0, "tick": true},
-        {"at": 10.6, "tick": true, "expect": [{"reject": "tooLong", "text": "continue"}]},
+        {"at": 10.6, "tick": true, "expect": [{"fire": "resume", "start": 7.59, "text": "continue"}]},
         {"at": 11.5, "tick": true}
       ]
     },
@@ -225,13 +226,13 @@
       ]
     },
     {
-      "name": "mark this is one command",
+      "name": "bookmark this is one command",
       "context": {"policy": "listening"},
       "steps": [
-        {"at": 7.32, "words": [["mark", 7.0, 7.3]]},
-        {"at": 7.5, "words": [["mark", 7.0, 7.3], ["this", 7.3, 7.5]]},
+        {"at": 7.32, "words": [["bookmark", 7.0, 7.3]]},
+        {"at": 7.5, "words": [["bookmark", 7.0, 7.3], ["this", 7.3, 7.5]]},
         {"at": 7.7, "tick": true},
-        {"at": 7.85, "tick": true, "expect": [{"fire": "mark", "start": 7.0, "text": "mark this"}]}
+        {"at": 7.85, "tick": true, "expect": [{"fire": "mark", "start": 7.0, "text": "bookmark this"}]}
       ]
     },
     {
@@ -326,6 +327,128 @@
         {"at": 9.68, "speech": false},
         {"at": 10.08, "words": [["stop", 8.49, 8.91]]},
         {"at": 10.4, "tick": true, "expect": [{"fire": "stop", "start": 8.49, "text": "stop"}]}
+      ]
+    },
+    {
+      "name": "pause pauses",
+      "context": {"policy": "listening"},
+      "steps": [
+        {"at": 3.4, "final": true, "words": [["Pause.", 3.0, 3.3]]},
+        {"at": 3.6, "tick": true},
+        {"at": 3.8, "tick": true, "expect": [{"fire": "pause", "start": 3.0, "text": "pause"}]}
+      ]
+    },
+    {
+      "name": "comment starts a comment",
+      "context": {"policy": "listening"},
+      "steps": [
+        {"at": 5.5, "final": true, "words": [["Comment.", 5.0, 5.4]]},
+        {"at": 5.8, "tick": true},
+        {"at": 5.9, "tick": true, "expect": [{"fire": "comment", "start": 5.0, "text": "comment"}]}
+      ]
+    },
+    {
+      "name": "play does not end a comment",
+      "why": "“play” is an everyday word in a comment (“…plays a role. Play”); while recording only “continue” saves and plays on.",
+      "context": {"policy": "recording", "allowed": "recording"},
+      "steps": [
+        {"at": 2.5, "final": true, "words": [["This", 1.0, 1.2], ["matters.", 1.2, 1.6]]},
+        {"at": 3.0, "final": true, "words": [["Play.", 2.4, 2.7]]},
+        {"at": 3.6, "tick": true},
+        {"at": 4.0, "tick": true, "expect": []}
+      ]
+    },
+    {
+      "name": "done ends a comment",
+      "context": {"policy": "recording", "allowed": "recording"},
+      "steps": [
+        {"at": 2.0, "final": true, "words": [["Unclear", 0.5, 0.9], ["figure.", 0.9, 1.3]]},
+        {"at": 2.3, "final": true, "words": [["Done.", 1.8, 2.1]]},
+        {"at": 2.8, "tick": true},
+        {"at": 2.9, "tick": true, "expect": [{"fire": "done", "start": 1.8, "text": "done"}]}
+      ]
+    },
+    {
+      "name": "stop known only from a guess is timed by the energy detector",
+      "why": "Field trace (iPad, book on AirPods, built-in microphone, 2026-11-27): after the first comment every “stop” came as a guess timed over the whole run (18.76–25.18 s) and was rejected as drawn out; the final words came only after the user stopped repeating it. The energy detector heard it at 23.7–24.1 s.",
+      "context": {"policy": "listening"},
+      "steps": [
+        {"at": 17.2, "final": true, "words": [["Okay,", 13.84, 14.68], ["working.", 14.74, 15.52]]},
+        {"at": 23.7, "speech": true},
+        {"at": 24.1, "speech": false},
+        {"at": 25.2, "approximate": true, "words": [["stop", 18.76, 25.18]]},
+        {"at": 25.4, "tick": true},
+        {"at": 25.6, "tick": true, "expect": [{"fire": "stop", "start": 23.7, "text": "stop"}]}
+      ]
+    },
+    {
+      "name": "stop after other words in the same guess is timed by the energy detector",
+      "why": "Same trace: “No crash … stop” as one guess timed over 14 s; the energy detector heard “no crash” and “stop” 0.7 s apart.",
+      "context": {"policy": "listening"},
+      "steps": [
+        {"at": 67.2, "final": true, "words": [["Works.", 65.14, 65.62]]},
+        {"at": 77.8, "speech": true},
+        {"at": 78.5, "speech": false},
+        {"at": 78.9, "approximate": true, "words": [["No", 65.68, 72.29], ["crash", 72.29, 78.89]]},
+        {"at": 79.2, "speech": true},
+        {"at": 79.4, "speech": false},
+        {"at": 79.9, "approximate": true, "words": [["No", 65.68, 70.42], ["crash", 70.42, 75.16], ["stop", 75.16, 79.89]]},
+        {"at": 80.0, "tick": true},
+        {"at": 80.3, "tick": true, "expect": [{"fire": "stop", "start": 79.2, "text": "stop"}]}
+      ]
+    },
+    {
+      "name": "a stretch too long for a command is not taken from the energy detector",
+      "context": {"policy": "listening"},
+      "steps": [
+        {"at": 2.0, "final": true, "words": [["Fine.", 1.0, 1.4]]},
+        {"at": 3.0, "speech": true},
+        {"at": 4.6, "speech": false},
+        {"at": 4.8, "approximate": true, "words": [["we", 1.5, 2.5], ["should", 2.5, 3.5], ["stop", 3.5, 4.7]]},
+        {"at": 5.2, "tick": true, "expect": []}
+      ]
+    },
+    {
+      "name": "continue after a pause the final word times do not show ends a comment",
+      "why": "Field trace (iPad, 2026-12-02): SpeechAnalyzer times the last word of a final result up to where the next result begins, so “…so casually.” (ends 12.64) and “Continue.” (starts 12.70) looked 0.06 s apart although 1.8 s of silence lay between. The first “continue” of 12 comments in 20 was rejected as not isolated. The energy detector heard the command as a short stretch of its own after the pause: that pause counts.",
+      "context": {"policy": "recording", "allowed": "recording"},
+      "steps": [
+        {"at": 8.0, "speech": true},
+        {"at": 10.62, "speech": false},
+        {"at": 12.42, "speech": true},
+        {"at": 12.8, "speech": false},
+        {"at": 13.7, "final": true, "words": [["So", 10.24, 10.36], ["casually.", 10.36, 12.64]]},
+        {"at": 13.7, "approximate": true, "words": [["continue", 12.7, 13.69]]},
+        {"at": 14.3, "tick": true},
+        {"at": 14.6, "approximate": true, "words": [["continue.", 12.7, 14.59]]},
+        {"at": 15.6, "final": true, "words": [["Continue.", 12.7, 13.6]], "expect": [{"fire": "resume", "start": 12.7, "text": "continue"}]}
+      ]
+    },
+    {
+      "name": "continue at the end of a sentence said in one breath stays part of the comment",
+      "why": "The heard pause only counts when the command was heard as a stretch of its own.",
+      "context": {"policy": "recording", "allowed": "recording"},
+      "steps": [
+        {"at": 26.0, "speech": true},
+        {"at": 27.0, "speech": false},
+        {"at": 30.0, "speech": true},
+        {"at": 31.9, "speech": false},
+        {"at": 32.6, "final": true, "words": [["we", 30.0, 30.4], ["should", 30.4, 31.2], ["continue.", 31.2, 31.9]]},
+        {"at": 33.3, "tick": true, "expect": [{"reject": "notIsolated", "text": "continue"}]}
+      ]
+    },
+    {
+      "name": "two words heard as one stretch are not a command on its own",
+      "why": "A stretch longer than one command phrase holds other words too, whatever pause came before it.",
+      "context": {"policy": "recording", "allowed": "recording"},
+      "steps": [
+        {"at": 40.0, "speech": true},
+        {"at": 41.0, "speech": false},
+        {"at": 43.0, "speech": true},
+        {"at": 43.9, "speech": false},
+        {"at": 44.6, "final": true, "words": [["Fine.", 40.2, 41.0]]},
+        {"at": 44.6, "final": true, "words": [["no", 43.0, 43.4], ["continue.", 43.45, 43.9]]},
+        {"at": 45.3, "tick": true, "expect": [{"reject": "notIsolated", "text": "continue"}]}
       ]
     }
   ]

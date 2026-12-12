@@ -1,6 +1,7 @@
 import AVFoundation
 #if os(macOS)
   import CoreAudio
+  import Darwin
 #endif
 
 /// Is another app playing sound? The book must not start by itself over it, and
@@ -24,7 +25,7 @@ final class OtherAudioMonitor {
     #if os(iOS)
       return AVAudioSession.sharedInstance().isOtherAudioPlaying
     #else
-      let running = Self.runningOutputProcesses()
+      let running = Self.runningOutputProcesses().filter { Self.counts(executable: Self.executablePath($0)) }
       // one that stopped and starts again later has started again
       ignored.formIntersection(running)
       return !running.subtracting(ignored).isEmpty
@@ -32,6 +33,22 @@ final class OtherAudioMonitor {
   }
 
   #if os(macOS)
+    /// The system's speech services run audio output while our own recognizer listens
+    /// (corespeechd); counting them stopped listening two seconds after it began.
+    /// Browsers play from helper processes, so everything else still counts.
+    nonisolated static let speechServices: Set<String> = ["corespeechd", "speechrecognitiond", "localspeechrecognition", "SpeechRecognitionCore"]
+
+    nonisolated static func counts(executable path: String?) -> Bool {
+      guard let name = path?.split(separator: "/").last else { return true }
+      return !speechServices.contains(String(name))
+    }
+
+    nonisolated static func executablePath(_ pid: pid_t) -> String? {
+      var buffer = [CChar](repeating: 0, count: 4096)
+      guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+      return String(cString: buffer)
+    }
+
     /// The processes with audio output running, other than this one.
     private static func runningOutputProcesses() -> Set<pid_t> {
       var address = AudioObjectPropertyAddress(

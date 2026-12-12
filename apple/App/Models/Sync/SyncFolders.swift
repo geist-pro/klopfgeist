@@ -302,12 +302,14 @@ enum SyncKeychain {
     return String(decoding: data, as: UTF8.self)
   }
 
-  static func setPassword(_ password: String, for account: String) {
+  /// Returns whether the password is stored (otherwise sync would later ask for it as if never entered).
+  @discardableResult
+  static func setPassword(_ password: String, for account: String) -> Bool {
     let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
     SecItemDelete(q as CFDictionary)
     var add = q
     add[kSecValueData as String] = Data(password.utf8)
     add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-    SecItemAdd(add as CFDictionary, nil)
+    return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
   }
 }

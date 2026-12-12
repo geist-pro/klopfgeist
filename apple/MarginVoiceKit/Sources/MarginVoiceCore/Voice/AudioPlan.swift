@@ -13,11 +13,26 @@ public struct AudioRoute: Sendable, Equatable, Codable {
   public var input: Port?
   /// A microphone other than the built-in one could be chosen (AirPods, a headset, a car).
   public var headsetMicrophoneAvailable: Bool
+  /// That microphone records in high quality over Bluetooth (AirPods Pro 2 and later, AirPods 4):
+  /// using it keeps the book in full quality.
+  public var headsetMicrophoneHighQuality: Bool
 
-  public init(outputs: [Port], input: Port?, headsetMicrophoneAvailable: Bool = false) {
+  public init(outputs: [Port], input: Port?, headsetMicrophoneAvailable: Bool = false, headsetMicrophoneHighQuality: Bool = false) {
     self.outputs = outputs
     self.input = input
     self.headsetMicrophoneAvailable = headsetMicrophoneAvailable
+    self.headsetMicrophoneHighQuality = headsetMicrophoneHighQuality
+  }
+
+  private enum CodingKeys: String, CodingKey { case outputs, input, headsetMicrophoneAvailable, headsetMicrophoneHighQuality }
+
+  /// Traces written before `headsetMicrophoneHighQuality` existed still load.
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    outputs = try c.decode([Port].self, forKey: .outputs)
+    input = try c.decodeIfPresent(Port.self, forKey: .input)
+    headsetMicrophoneAvailable = try c.decode(Bool.self, forKey: .headsetMicrophoneAvailable)
+    headsetMicrophoneHighQuality = try c.decodeIfPresent(Bool.self, forKey: .headsetMicrophoneHighQuality) ?? false
   }
 
   /// Nothing connected: the device's own speaker and microphone.
@@ -70,6 +85,9 @@ public struct AudioPlan: Sendable, Equatable, Codable {
   /// Take the book out of the microphone signal. Only when the built-in microphone
   /// hears the device's own speaker: it would pull the book off Bluetooth headphones.
   public var echoCancellation: Bool
+  /// Bluetooth recording (HFP) is allowed: chosen by the user, or a headset that records in high
+  /// quality is connected. iPadOS turns its high-quality microphone off again without it (field log,
+  /// 2026-11-27); with it, high quality is used and HFP only where high quality is not supported.
   public var allowHeadsetCallMicrophone: Bool
   /// The recognizer may hear the book: commands are checked against what it just said.
   public var bookAudible: Bool
@@ -105,7 +123,7 @@ public struct AudioPlan: Sendable, Equatable, Codable {
       capture: capture,
       recognize: capture && listen,
       echoCancellation: cancel,
-      allowHeadsetCallMicrophone: capture && needs.useHeadsetMicrophone,
+      allowHeadsetCallMicrophone: capture && (needs.useHeadsetMicrophone || route.headsetMicrophoneHighQuality),
       bookAudible: capture && route.microphoneHearsBook)
   }
 
@@ -176,11 +194,6 @@ public struct AudioCoordinator: Sendable {
 
   public init(policy: Policy = Policy()) {
     self.policy = policy
-  }
-
-  /// The book closed: start over.
-  public mutating func reset() {
-    self = AudioCoordinator(policy: policy)
   }
 
   /// The session wants something else (a book opened, play, a comment started…).

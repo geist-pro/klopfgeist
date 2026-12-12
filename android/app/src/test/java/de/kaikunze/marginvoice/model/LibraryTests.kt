@@ -147,6 +147,33 @@ class LibraryTests {
         assertEquals(1, Library.VERSION)
     }
 
+    /** A library file damaged on disk (power lost while it was written) falls back to the one saved before it. */
+    @Test fun aDamagedLibraryFallsBackToTheSaveBefore() = runTest {
+        store.importFiles(listOf(t.source("First.m4b")), 1.0)
+        store.importFiles(listOf(t.source("Second.m4b")), 1.0)
+        val file = File(t.root, "library.json")
+        file.writeText("{ \"version\": 1, \"books\": [ {\"id\": ")
+
+        val reread = Library(file).apply { load() }
+        assertEquals(null, reread.loadError)
+        assertEquals(listOf("First"), reread.books.map { it.title })
+        assertTrue(reread.loadWarning != null)
+        // the damaged file is kept aside, not lost, and the library can be saved again
+        assertTrue(File(t.root, "library.json.damaged").exists())
+        assertTrue(reread.save())
+    }
+
+    /** A file from a newer app version is not damaged: falling back would lose what that version saved. */
+    @Test fun aNewerLibraryDoesNotFallBack() = runTest {
+        store.importFiles(listOf(t.source("First.m4b")), 1.0)
+        store.importFiles(listOf(t.source("Second.m4b")), 1.0)
+        val file = File(t.root, "library.json")
+        file.writeText("""{"version":99,"books":[]}""")
+        val reread = Library(file).apply { load() }
+        assertTrue(reread.loadError != null)
+        assertTrue(reread.books.isEmpty())
+    }
+
     @Test fun anUnreadableLibraryIsNeverOverwritten() {
         val file = File(t.root, "broken.json").also { it.writeText("{ not json") }
         val broken = Library(file).apply { load() }

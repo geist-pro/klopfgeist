@@ -84,6 +84,7 @@ final class FakeCapture: AudioCapture {
   var isRunning = false
   private(set) var recording: URL?
   var recordedDuration = 4.0
+  var recordingError: String?
 
   struct Failure: LocalizedError {
     let errorDescription: String?
@@ -119,7 +120,7 @@ final class FakeCapture: AudioCapture {
   func startRecording(to url: URL) throws { recording = url }
   func stopRecording() -> (duration: Double, error: String?) {
     recording = nil
-    return (recordedDuration, nil)
+    return (recordedDuration, recordingError)
   }
   func isOtherAudioPlaying() -> Bool { otherAudio }
 
@@ -154,7 +155,7 @@ final class FakeBook: ReviewBook {
   func recentText(before time: Double, seconds: Double) -> String? { bookText }
   var sentenceStarts: Double?
   func sentenceStart(at time: Double) -> Double? { sentenceStarts }
-  func newRecordingURL() -> URL? { URL(fileURLWithPath: "/tmp/comment-\(comments.count + discarded).m4a") }
+  func newRecordingURL(at anchor: Double) -> URL? { URL(fileURLWithPath: "/tmp/comment-\(comments.count + discarded).m4a") }
   func discardRecording(_ url: URL) { discarded += 1 }
   func addComment(at time: Double, audio: URL, duration: Double) -> Bool {
     comments.append((time, duration))
