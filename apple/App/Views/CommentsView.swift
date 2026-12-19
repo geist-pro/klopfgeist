@@ -204,7 +204,7 @@ struct CommentsView: View {
           HStack {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
               Text("\(book.comments.filter { $0.kind == .comment }.count)").font(.system(.title2, weight: .heavy))
-              Text("comments").font(.system(.title2, weight: .light))
+              Text(book.comments.filter { $0.kind == .comment }.count == 1 ? "comment" : "comments").font(.system(.title2, weight: .light))
             }
             .accessibilityElement(children: .combine)
             Spacer()
@@ -214,7 +214,7 @@ struct CommentsView: View {
         } else {
           HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text("\(book.comments.filter { $0.kind == .comment }.count)").font(.system(.title, weight: .heavy))
-            Text("comments").font(.system(.title, weight: .light))
+            Text(book.comments.filter { $0.kind == .comment }.count == 1 ? "comment" : "comments").font(.system(.title, weight: .light))
             Spacer()
           }
           .accessibilityElement(children: .combine)
@@ -306,6 +306,19 @@ struct CommentsView: View {
       .deleteDisabled(true)
   }
 
+  /// How a comment is made with the current settings: the word that starts one depends on "stop starts a comment"
+  /// and the command language; on the Mac voice commands may be off.
+  private var emptyHint: String {
+    let phrases = VoiceCommand.phrases(settings.commandLanguage)
+    let start = phrases[settings.stopStartsComment ? .stop : .comment]?.first ?? "comment"
+    let resume = phrases[.resume]?.first ?? "continue"
+    #if os(macOS)
+      return "While the book plays, press C or say “\(start)”, wait for the beep, and speak. Press C again or say “\(resume)” when you’re done."
+    #else
+      return "While the book plays, say “\(start)” or tap the microphone, wait for the beep, and speak. Say “\(resume)” when you’re done."
+    #endif
+  }
+
   @ViewBuilder private var emptyState: some View {
     switch filter {
     case .bookmarks:
@@ -315,7 +328,7 @@ struct CommentsView: View {
     default:
       ContentUnavailableView(
         "No Comments Yet", systemImage: "text.bubble",
-        description: Text("While the book plays, say “stop”, wait for the beep, and speak. Say “continue” when you’re done."))
+        description: Text(emptyHint))
     }
   }
 

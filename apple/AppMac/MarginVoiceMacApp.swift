@@ -98,6 +98,8 @@ struct MarginVoiceMacApp: App {
         // Space is handled by PlaybackKeys: as a menu key equivalent it would also
         // fire while typing in a text field, and together with a focused button
         Button((session.isPlaying ? "Pause" : "Play") + keyHint("Space")) { session.togglePlay() }
+          // a modified key that stays when Single-Key Shortcuts is off (the app prints nothing)
+          .keyboardShortcut("p")
           .disabled(session.book == nil)
         Button("Back 15 Seconds") { session.skipBack() }
           .keyboardShortcut(.leftArrow, modifiers: .command)

@@ -581,6 +581,37 @@ struct ReviewSessionTests {
     #expect(rig.logText.contains("Microphone stalled"))
   }
 
+  /// AirPods just connected: the engine takes seconds to come back and delivers nothing meanwhile. Rebuilding
+  /// the microphone on top of that start would only queue another slow start behind it (Pallas, 2026-12-12).
+  @Test func aMicrophoneWhoseEngineIsStillStartingIsLeftAlone() async {
+    let rig = Rig(route: Rig.airPods)
+    await rig.open()
+    rig.session.togglePlay()
+    await rig.pass(5)
+    let before = rig.capture.captureRebuilds
+    rig.capture.isBusy = true
+    for _ in 0..<90 {
+      rig.clock.time += 0.1
+      rig.session.tick()
+      await rig.session.idle()
+    }
+    #expect(rig.capture.captureRebuilds == before)
+    // the engine is up and still silent: now the three seconds count
+    rig.capture.isBusy = false
+    for _ in 0..<20 {
+      rig.clock.time += 0.1
+      rig.session.tick()
+      await rig.session.idle()
+    }
+    #expect(rig.capture.captureRebuilds == before)
+    for _ in 0..<20 {
+      rig.clock.time += 0.1
+      rig.session.tick()
+      await rig.session.idle()
+    }
+    #expect(rig.capture.captureRebuilds == before + 1)
+  }
+
   /// Another app took the audio (music started from Control Center): the microphone stops with it. Restarting it
   /// would activate the audio session again and stop that app; the end of the interruption brings it back.
   @Test func anInterruptedMicrophoneIsNotTakenBack() async {

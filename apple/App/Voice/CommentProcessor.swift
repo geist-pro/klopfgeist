@@ -111,12 +111,12 @@ final class CommentProcessor {
   }
 
   /// Transcribes every recorded comment of a book again (after changing the
-  /// comment language). Replaces the transcripts, including edited ones.
+  /// comment language). Replaces the transcripts, including edited ones; tags stay unless the recording names another.
   func transcribeAgain(_ book: Book) async {
     let comments = book.sortedComments.filter { $0.kind == .comment && $0.audioFile != nil }
     for comment in comments {
+      // the tag stays: one set by hand is not in the recording, a spoken one is found again
       comment.transcriptStatus = .pending
-      comment.tag = nil
     }
     for comment in comments {
       // one already running started in the old language: run it once more after

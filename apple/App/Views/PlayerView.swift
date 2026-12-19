@@ -155,7 +155,7 @@ struct PlayerView: View {
   /// Once, after the first saved comment: where comments are kept (testers looked for them).
   private var commentsHint: some View {
     HStack {
-      Text("Comment saved. All your comments and bookmarks are under \(Image(systemName: "text.bubble")) at the top right.")
+      Text("Comment saved. All your comments and bookmarks are under \(Image(systemName: sizeClass == .regular && !narrow ? "sidebar.trailing" : "text.bubble")) at the top right.")
         .font(.subheadline)
         .foregroundStyle(Theme.textPrimary)
       Spacer(minLength: 8)
@@ -538,7 +538,9 @@ private struct CommandHint: View {
 private struct SpeedMenu: View {
   let rate: Double
   let onChange: @MainActor @Sendable (Double) -> Void
-  private let options: [Double] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0, 2.5]
+  private static let speeds: [Double] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0, 2.5]
+  /// A rate from Settings or a voice command that is not in the list shows as its own entry, so one is always ticked.
+  private var options: [Double] { Self.speeds.contains(rate) ? Self.speeds : (Self.speeds + [rate]).sorted() }
 
   var body: some View {
     Menu {

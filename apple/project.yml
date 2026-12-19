@@ -64,11 +64,15 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # HTTPS only (sync, voice downloads): exempt, so TestFlight asks no export questions
         ITSAppUsesNonExemptEncryption: false
+        # a WebDAV server at home may only speak http: allowed for local addresses, nothing else
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Klopfgeist syncs with the WebDAV server on your network that you entered in Settings.
         # "icloud" when the build carries the iCloud entitlement (ICloudFolder.isBuiltIn)
         MVSync: $(MV_SYNC)
         UILaunchScreen: {}
         UIBackgroundModes: [audio, processing]
-        BGTaskSchedulerPermittedIdentifiers: [de.kaikunze.drafttalk.convert.*]
+        BGTaskSchedulerPermittedIdentifiers: [pro.geist.klopfgeist.convert.*]
         CFBundleDocumentTypes:
           - CFBundleTypeName: PDF Document
             LSHandlerRank: Alternate
@@ -158,6 +162,10 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
+        # a WebDAV server at home may only speak http: allowed for local addresses, nothing else
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Klopfgeist syncs with the WebDAV server on your network that you entered in Settings.
         # "icloud" when the build carries the iCloud entitlement (ICloudFolder.isBuiltIn)
         MVSync: $(MV_SYNC)
         LSApplicationCategoryType: public.app-category.productivity
@@ -197,3 +205,27 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.geist.klopfgeist.tests
         GENERATE_INFOPLIST_FILE: YES
+  # Screens and Xcode's accessibility audit on an iPad simulator. Opt-in: without TEST_RUNNER_KLOPFGEIST_UI_BOOK
+  # (a .drafttalk to import) the tests skip. Scheme MarginVoiceUI.
+  MarginVoiceUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: AppUITests
+    dependencies:
+      - target: MarginVoice
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: pro.geist.klopfgeist.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: MarginVoice
+        # XCTest's audit handler is not Sendable; Swift 6 refuses the counting closure
+        SWIFT_VERSION: "5.0"
+schemes:
+  MarginVoiceUI:
+    build:
+      targets:
+        MarginVoice: all
+        MarginVoiceUITests: [test]
+    test:
+      targets: [MarginVoiceUITests]

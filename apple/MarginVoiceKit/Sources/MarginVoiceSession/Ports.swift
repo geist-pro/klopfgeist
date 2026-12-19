@@ -80,12 +80,16 @@ public struct MicrophoneSnapshot: Sendable, Equatable {
   /// Seconds since the energy detector last heard speech.
   public var silence: Double
   public var isRunning: Bool
+  /// The audio engine is being started or changed right now (a new headset can take seconds):
+  /// no audio arrives, and that is not a stall.
+  public var isBusy: Bool
 
-  public init(level: Float = 0, micTime: Double = 0, silence: Double = 0, isRunning: Bool = false) {
+  public init(level: Float = 0, micTime: Double = 0, silence: Double = 0, isRunning: Bool = false, isBusy: Bool = false) {
     self.level = level
     self.micTime = micTime
     self.silence = silence
     self.isRunning = isRunning
+    self.isBusy = isBusy
   }
 }
 

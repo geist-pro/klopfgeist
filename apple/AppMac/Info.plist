@@ -43,6 +43,13 @@
 	<string>26.0</string>
 	<key>MVSync</key>
 	<string>$(MV_SYNC)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Klopfgeist syncs with the WebDAV server on your network that you entered in Settings.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Klopfgeist records your spoken comments and, if you turn voice commands on, listens for them while the book plays.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

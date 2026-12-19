@@ -290,12 +290,7 @@ struct SettingsView: View {
         }
         Spacer()
         Button("Sync Now") {
-          if sync.webDAVEnabled, !server.isEmpty, !user.isEmpty, server != sync.server || user != sync.user || !password.isEmpty {
-            sync.configureWebDAV(server: server, user: user, password: password)
-            password = ""
-          } else {
-            sync.syncSoon()
-          }
+          if !saveWebDAVAccount() { sync.syncSoon() }
         }
         .disabled(sync.isSyncing || !(sync.iCloudEnabled || sync.webDAVEnabled))
       }
@@ -319,6 +314,17 @@ struct SettingsView: View {
       server = sync.server
       user = sync.user
     }
+    // closing Settings keeps what was typed: the account must not depend on "Sync Now"
+    .onDisappear { saveWebDAVAccount() }
+  }
+
+  /// Stores the WebDAV fields when they differ from the saved account (which also starts a sync). False when nothing changed.
+  @discardableResult
+  private func saveWebDAVAccount() -> Bool {
+    guard sync.webDAVEnabled, !server.isEmpty, !user.isEmpty, server != sync.server || user != sync.user || !password.isEmpty else { return false }
+    sync.configureWebDAV(server: server, user: user, password: password)
+    password = ""
+    return true
   }
 
   private var aboutSection: some View {

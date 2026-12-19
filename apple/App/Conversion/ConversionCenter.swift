@@ -46,7 +46,7 @@ final class ConversionCenter {
     var plan: Narrator.Plan
   }
 
-  nonisolated static let taskPrefix = "de.kaikunze.drafttalk.convert"
+  nonisolated static let taskPrefix = "pro.geist.klopfgeist.convert"
   private static let log = Logger.drafttalk("convert")
 
   private(set) var jobs: [Job] = []
@@ -59,6 +59,8 @@ final class ConversionCenter {
     @ObservationIgnored private var activities: [String: NSObjectProtocol] = [:]
   #endif
   @ObservationIgnored private var jobForTaskID: [String: UUID] = [:]
+  /// Jobs whose background time ran out: their cancellation is reported as a failure.
+  @ObservationIgnored private var expired: Set<UUID> = []
   @ObservationIgnored private let store: BookStore
   @ObservationIgnored private let settings: AppSettings
   /// Neural voices on this device (Kokoro, Qwen3) and their downloads.
@@ -191,7 +193,11 @@ final class ConversionCenter {
       } catch is CancellationError {
         if let inserted { context.delete(inserted) }
         discardFolder()
-        self.finish(jobID, phase: .cancelled, taskID: taskID, success: false)
+        // stopped by the system, not by the user: the row stays and says so
+        let expired = self.expired.remove(jobID) != nil
+        self.finish(
+          jobID, phase: expired ? .failed("iOS stopped the conversion in the background. Convert the document again and keep Klopfgeist open.") : .cancelled,
+          taskID: taskID, success: false)
       } catch {
         Self.log.error("conversion: \(error.localizedDescription)")
         // a book that could not be saved must not be saved later without its files
@@ -274,7 +280,10 @@ final class ConversionCenter {
     backgroundTasks[task.identifier] = task
     task.progress.totalUnitCount = 1000
     task.expirationHandler = { [weak self] in
-      MainActor.assumeIsolated { self?.cancel(jobID) }
+      MainActor.assumeIsolated {
+        self?.expired.insert(jobID)
+        self?.cancel(jobID)
+      }
     }
   }
 

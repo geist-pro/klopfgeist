@@ -10,7 +10,7 @@ import os
 /// on and how often it may toggle are `AudioPlan` and `AudioCoordinator` (core).
 @MainActor
 public final class AppleAudioCapture: AudioCapture {
-  private static let log = Logger.marginVoice("capture")
+  private nonisolated static let log = Logger.marginVoice("capture")
 
   struct NoInput: LocalizedError {
     var errorDescription: String? { "No microphone input is available." }
@@ -22,9 +22,11 @@ public final class AppleAudioCapture: AudioCapture {
   private let recorder = CommentRecorder()
   /// Bumped with every tap, so events of an earlier tap (another timeline) are dropped.
   private var tapGeneration = 0
-  /// `apply` is at work: a configuration change now waits until it is done.
-  private var applying = false
-  private var reconfiguredWhileApplying = false
+  /// The route as last read, for whoever asks while a call is out on the audio queue.
+  private var lastRoute: AudioRoute?
+  /// Route notifications that arrived while a call was out: reported when the engine is free.
+  private var routeReasonWaiting: AudioCoordinator.RouteReason?
+  private var lastOtherAudio = false
   private var recognizerLanguage: VoiceCommand.Language?
   private var recognizerError: String?
   private var observers: [NSObjectProtocol] = []
@@ -33,7 +35,8 @@ public final class AppleAudioCapture: AudioCapture {
 
   public init(host: AudioEngineHost) {
     self.host = host
-    host.onConfigurationChange = { [weak self] in self?.engineConfigurationChanged() }
+    host.onConfigurationChange = { [weak self] in await self?.engineConfigurationChanged() }
+    host.onFree = { [weak self] in self?.reportWaitingRoute() }
     recorder.onWriteFailed = { [weak self] why in Task { @MainActor in self?.onEvent?(.recordingFailed(why)) } }
     #if os(iOS)
       observers.append(
@@ -46,13 +49,18 @@ public final class AppleAudioCapture: AudioCapture {
 
   // MARK: Route and permission
 
+  /// Asked on every tick. While a call is out on the audio queue the session is not asked
+  /// (the question would wait as long as the call): the last answer stands.
   public var route: AudioRoute {
+    if host.isCalling, let lastRoute { return lastRoute }
     #if os(iOS)
-      AudioRouteMapping.route(SystemAudioSession.routeDescription)
+      let route = AudioRouteMapping.route(SystemAudioSession.routeDescription)
     #else
       let t = SystemAudioSession.defaultTransports
-      return AudioRouteMapping.macRoute(outputTransport: t.output, inputTransport: t.input)
+      let route = AudioRouteMapping.macRoute(outputTransport: t.output, inputTransport: t.input)
     #endif
+    lastRoute = route
+    return route
   }
 
   public var microphonePermission: MicrophonePermission { SystemAudioSession.recordPermission }
@@ -69,24 +77,40 @@ public final class AppleAudioCapture: AudioCapture {
         case .oldDeviceUnavailable: .deviceLeft
         default: .other
         }
+      guard !host.isCalling else {
+        // a device arriving or leaving is not replaced by the changes that follow it
+        if why != .other || routeReasonWaiting == nil { routeReasonWaiting = why }
+        return
+      }
       onEvent?(.routeChanged(route, why))
     }
   #endif
 
+  private func reportWaitingRoute() {
+    guard let why = routeReasonWaiting else { return }
+    routeReasonWaiting = nil
+    onEvent?(.routeChanged(route, why))
+  }
+
   // MARK: Applying a plan
 
   public func apply(_ plan: AudioPlan, change: AudioPlan.Change, language: VoiceCommand.Language) async throws -> CaptureStatus {
-    applying = true
-    reconfiguredWhileApplying = false
-    defer {
-      applying = false
-      // the engine reconfigured itself during the pass (changing echo cancellation
-      // does that): the tap this pass installed needs installing again
-      if reconfiguredWhileApplying {
-        reconfiguredWhileApplying = false
-        engineConfigurationChanged()
+    // One piece of work for the engine; a configuration change the pass causes (changing echo
+    // cancellation does that) is the next piece, and installs the tap again.
+    var status = try await host.work.exclusive {
+      switch change {
+      case .none, .recognizer:
+        break
+      case .session:
+        // category options only (mixing, the headset's call microphone)
+        try await host.work.offMain { try Self.configureSession(plan) }
+      case .capture:
+        try await rebuild(plan)
       }
+      return status(for: plan)
     }
+    // The recognizer never touches the engine, and starting it takes up to two seconds: outside the
+    // engine's work, so Play, Pause and the beeps do not wait for it. (The session applies one plan at a time.)
     switch change {
     case .none:
       break
@@ -94,65 +118,72 @@ public final class AppleAudioCapture: AudioCapture {
       // the microphone keeps running: only the recognizer starts or stops
       if plan.recognize { await startRecognizer(language) } else { await stopRecognizer() }
     case .session:
-      // category options only (mixing, the headset's call microphone)
-      switch plan.session {
-      case .playAndRecord:
-        try SystemAudioSession.configure(useHeadsetMicrophone: plan.allowHeadsetCallMicrophone, mixWithOthers: plan.mixWithOthers)
-      case .playback:
-        try SystemAudioSession.configureForPlayback(mixWithOthers: plan.mixWithOthers)
-      case .inactive:
-        break
-      }
       await matchRecognizer(to: plan, language: language)
     case .capture:
-      try await rebuild(plan, language: language)
+      if plan.capture, plan.recognize { await startRecognizer(language) }
     }
-    return status(for: plan)
+    status.recognizerError = plan.recognize ? recognizerError : nil
+    return status
   }
 
-  /// Session category, the engine's input, voice processing, the tap, then the recognizer.
-  private func rebuild(_ plan: AudioPlan, language: VoiceCommand.Language) async throws {
+  private nonisolated static func configureSession(_ plan: AudioPlan) throws {
+    switch plan.session {
+    case .playAndRecord:
+      try SystemAudioSession.configure(useHeadsetMicrophone: plan.allowHeadsetCallMicrophone, mixWithOthers: plan.mixWithOthers)
+    case .playback:
+      try SystemAudioSession.configureForPlayback(mixWithOthers: plan.mixWithOthers)
+    case .inactive:
+      break
+    }
+  }
+
+  /// Session category, the engine's input, voice processing, the tap; `apply` starts the recognizer after.
+  /// Every call that can wait on the hardware is made off the main thread.
+  private func rebuild(_ plan: AudioPlan) async throws {
     removeTap()
     await stopRecognizer()
     guard plan.capture else {
       // Nothing needs the microphone. Echo cancellation left on would keep the
       // book on the phone speaker when AirPods connect, so it goes too.
-      if host.voiceProcessingEnabled { host.setVoiceProcessing(false) }
+      if host.voiceProcessingEnabled { await host.setVoiceProcessing(false) }
       if plan.session == .playback {
         // The category change is refused while another app has the audio ("insufficient priority";
         // field trace, iPad, 2026-12: 42 times). Letting go of the microphone must not depend on it:
         // thrown from here, the input stayed attached and the session reported a failed microphone
         // and asked again on every route change. The book plays in the category that is left as well.
-        do {
-          try SystemAudioSession.configureForPlayback(mixWithOthers: plan.mixWithOthers)
-        } catch {
-          Self.log.notice("playback category not set while releasing the microphone: \(error.localizedDescription)")
+        await host.work.offMain {
+          do {
+            try Self.configureSession(plan)
+          } catch {
+            Self.log.notice("playback category not set while releasing the microphone: \(error.localizedDescription)")
+          }
         }
         // an engine that once had the microphone would record whenever the book plays
-        host.releaseInput()
+        await host.releaseInput()
       }
       // a paused engine lets go of the microphone
-      host.stopIfIdle()
+      await host.stopIfIdle()
       // release the session only after the microphone has stopped: turning echo
       // cancellation off on the way activates it again
-      if plan.session == .inactive { SystemAudioSession.deactivate() }
+      if plan.session == .inactive { await host.work.offMain { SystemAudioSession.deactivate() } }
       return
     }
-    try SystemAudioSession.configure(useHeadsetMicrophone: plan.allowHeadsetCallMicrophone, mixWithOthers: plan.mixWithOthers)
-    try SystemAudioSession.activate()
+    try await host.work.offMain {
+      try Self.configureSession(plan)
+      try SystemAudioSession.activate()
+    }
     if plan.echoCancellation != host.voiceProcessingEnabled {
-      host.setVoiceProcessing(plan.echoCancellation)
+      await host.setVoiceProcessing(plan.echoCancellation)
       // voice processing may have changed the session mode; restore ours so A2DP comes back
       if !plan.echoCancellation {
-        try? SystemAudioSession.configure(useHeadsetMicrophone: plan.allowHeadsetCallMicrophone, mixWithOthers: plan.mixWithOthers)
+        await host.work.offMain { try? Self.configureSession(plan) }
       }
     }
-    try host.startEngineWithInput()
+    try await host.startEngineWithInput()
     guard installTap() else {
       Self.log.error("no microphone input (input format \(self.host.engine.inputNode.outputFormat(forBus: 0)))")
       throw NoInput()
     }
-    if plan.recognize { await startRecognizer(language) }
   }
 
   private func status(for plan: AudioPlan) -> CaptureStatus {
@@ -199,20 +230,18 @@ public final class AppleAudioCapture: AudioCapture {
   /// The engine reconfigured itself (route or sample-rate change): the tap has to
   /// be installed again with the new format. The recognizer and a running comment
   /// recording carry on; both convert from whatever format arrives.
-  private func engineConfigurationChanged() {
-    guard !applying else {
-      reconfiguredWhileApplying = true
-      return
-    }
+  private func engineConfigurationChanged() async {
     guard tap.isInstalled else { return }
     removeTap()
     guard installTap() else {
       onEvent?(.failed(NoInput().localizedDescription))
       return
     }
+    // the new tap counts from zero: said before the start, which can take seconds with a new headset,
+    // so no microphone time from the new timeline meets the old clock
+    onEvent?(.restarted)
     do {
-      try host.startEngineWithInput()
-      onEvent?(.restarted)
+      try await host.startEngineWithInput()
       #if os(macOS)
         // The Mac has no route notification: a reconfigured engine is how AirPods
         // connecting shows. The coordinator decides again about echo cancellation.
@@ -226,7 +255,7 @@ public final class AppleAudioCapture: AudioCapture {
 
   public func snapshot() -> MicrophoneSnapshot {
     let s = tap.snapshot()
-    return MicrophoneSnapshot(level: s.level, micTime: s.micTime, silence: s.silence, isRunning: tap.isInstalled)
+    return MicrophoneSnapshot(level: s.level, micTime: s.micTime, silence: s.silence, isRunning: tap.isInstalled, isBusy: host.isBusy)
   }
 
   // MARK: Recognizer
@@ -286,5 +315,9 @@ public final class AppleAudioCapture: AudioCapture {
 
   // MARK: Other apps
 
-  public func isOtherAudioPlaying() -> Bool { host.otherAudio.isPlaying() }
+  public func isOtherAudioPlaying() -> Bool {
+    // the session is not asked while a call is out on the audio queue
+    if !host.isCalling { lastOtherAudio = host.otherAudio.isPlaying() }
+    return lastOtherAudio
+  }
 }

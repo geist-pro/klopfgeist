@@ -11,6 +11,10 @@ struct ExportView: View {
   @State private var files: [URL] = []
   @State private var error: String?
   @State private var isBuilding = false
+  /// A build has finished since the sheet opened (until then an empty file list means "not yet").
+  @State private var hasBuilt = false
+  /// The last polish run and the notes it was made from: other options changing must not run the model again.
+  @State private var polishCache: (key: [String], result: ReviewPolisher.Result)?
   /// (done, total) while the on-device model rewords the notes.
   @State private var polishing: (Int, Int)?
   @State private var sourcePDF: URL?
@@ -25,7 +29,9 @@ struct ExportView: View {
   private var shareTitle: String {
     if options.nothingChosen { return "Choose What to Export" }
     if let (done, total) = polishing { return "Polishing \(done) of \(total)…" }
-    if isBuilding || files.isEmpty { return "Preparing…" }
+    if isBuilding || !hasBuilt { return "Preparing…" }
+    // options that produce no file: the PDF needs a PDF, the text export needs narration text
+    if files.isEmpty { return options.annotatedPDF && sourcePDF == nil ? "Choose the PDF First" : "Nothing to Export" }
     return "Share \(files.count) \(files.count == 1 ? "File" : "Files")"
   }
 
@@ -175,15 +181,21 @@ struct ExportView: View {
   private func build() async {
     guard !options.nothingChosen else { return replaceFiles(with: []) }
     isBuilding = true
-    defer { isBuilding = false; polishing = nil }
+    defer { isBuilding = false; polishing = nil; if !Task.isCancelled { hasBuilt = true } }
     let content = await store.content(for: book)
     guard !Task.isCancelled else { return }
     let language = settings.commandLanguage
     var polished = ReviewPolisher.Result()
     if options.reviewDraft, options.polish {
       let records = book.sortedComments.map { $0.record(text: content?.text) }
-      polished = await ReviewPolisher.live.run(records, title: book.title, language: language) { done, total in polishing = (done, total) }
-      guard !Task.isCancelled else { return }
+      let key = [book.title, "\(language)"] + records.map { "\($0.id) \($0.transcript)" }
+      if let cached = polishCache, cached.key == key {
+        polished = cached.result
+      } else {
+        polished = await ReviewPolisher.live.run(records, title: book.title, language: language) { done, total in polishing = (done, total) }
+        guard !Task.isCancelled else { return }
+        polishCache = (key, polished)
+      }
     }
     do {
       replaceFiles(with: try ExportBuilder.build(

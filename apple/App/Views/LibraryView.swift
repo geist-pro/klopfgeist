@@ -123,7 +123,7 @@ struct LibraryView: View {
       }
     } message: {
       let n = confirmDelete?.comments.count ?? 0
-      Text(n == 0 ? "The audiobook is removed from the library." : "The audiobook, its \(n) comments and their recordings are removed.")
+      Text(n == 0 ? "The audiobook is removed from the library." : "The audiobook, its \(n) \(n == 1 ? "note" : "notes") (comments and bookmarks) and their recordings are removed.")
     }
     .sheet(isPresented: $showSettings) { SettingsView() }
     .sheet(isPresented: $showSamples) { SamplesView { selection = $0 } }

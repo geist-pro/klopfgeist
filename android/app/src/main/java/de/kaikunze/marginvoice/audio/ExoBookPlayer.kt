@@ -63,6 +63,8 @@ class ExoBookPlayer(
     private var item: MediaItem? = null
     private var bookFile: File? = null
     private var inCall = false
+    /** ExoPlayer holds playback for a transient focus loss (a navigation prompt). */
+    private var suppressed = false
     /** What the library knows about the next book to load, until the file itself has been read. */
     private var expectedDuration = 0.0
     private var expectedTitle = ""
@@ -123,7 +125,14 @@ class ExoBookPlayer(
 
             override fun onPlaybackSuppressionReasonChanged(reason: Int) {
                 // a transient focus loss (a call, navigation): ExoPlayer holds playback itself
-                if (reason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) onEvent?.invoke(PlayerEvent.InterruptionBegan)
+                // and resumes it itself: nothing else tells the session that the audio is back
+                if (reason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    suppressed = true
+                    onEvent?.invoke(PlayerEvent.InterruptionBegan)
+                } else if (suppressed) {
+                    suppressed = false
+                    if (!inCall) onEvent?.invoke(PlayerEvent.InterruptionEnded)
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -240,7 +249,8 @@ class ExoBookPlayer(
     }
 
     override fun seek(to: Double) {
-        currentTime = to.coerceIn(0.0, maxOf(0.0, duration))
+        // a file whose length nobody could read has duration 0: no upper bound then
+        currentTime = if (duration > 0) to.coerceIn(0.0, duration) else maxOf(0.0, to)
         player.seekTo((currentTime * 1000).toLong())
     }
 

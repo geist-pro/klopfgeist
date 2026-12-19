@@ -67,9 +67,12 @@ class SpeechRenderer private constructor(private val tts: TextToSpeech) {
         voice?.let { tts.voice = it }
         voiceName = tts.voice?.name
         var i = 0
+        // the engine and its callbacks are shared: ids are per conversion, so two running at once
+        // do not complete each other's sentences
+        val job = java.util.UUID.randomUUID().toString().take(8)
         return render(plan, out, scratch, progress) { text ->
             val wav = File(scratch, "u$i.wav")
-            val (pcm, rate) = synthesize(text, wav, "u${i++}")
+            val (pcm, rate) = synthesize(text, wav, "$job-u${i++}")
             wav.delete()
             PlanRenderer.Speech(pcm, rate)
         }

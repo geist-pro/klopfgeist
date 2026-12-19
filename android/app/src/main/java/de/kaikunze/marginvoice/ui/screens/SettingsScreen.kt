@@ -56,6 +56,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -210,8 +211,9 @@ private fun shareTrace(context: Context, session: SessionHost) {
 @Composable
 private fun SyncGroup(sync: SyncCenter) {
     val p = Theme.palette
-    var server by remember { mutableStateOf(sync.server) }
-    var user by remember { mutableStateOf(sync.user) }
+    // survive a rotation or a fold in the middle of typing (the password is not kept)
+    var server by rememberSaveable { mutableStateOf(sync.server) }
+    var user by rememberSaveable { mutableStateOf(sync.user) }
     var password by remember { mutableStateOf("") }
     val status = when {
         sync.isSyncing -> "Syncing…"

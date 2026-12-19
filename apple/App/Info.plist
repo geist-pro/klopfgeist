@@ -4,7 +4,7 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>de.kaikunze.drafttalk.convert.*</string>
+		<string>pro.geist.klopfgeist.convert.*</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
@@ -77,6 +77,13 @@
 	<true/>
 	<key>MVSync</key>
 	<string>$(MV_SYNC)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Klopfgeist syncs with the WebDAV server on your network that you entered in Settings.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Klopfgeist listens for your voice commands (like “stop”) and records your spoken comments while the book plays.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

@@ -228,7 +228,7 @@ internal fun ListenProblemDialog(session: SessionHost, onDismiss: () -> Unit) {
             onDismissRequest = onDismiss,
             title = { Text("Voice Commands Unavailable") },
             text = { Text((session.listenState as? ListenState.Unavailable)?.why ?: "") },
-            confirmButton = { TextButton(onClick = { onDismiss(); session.startListening() }) { Text("Try Again") } },
+            confirmButton = { TextButton(onClick = { onDismiss(); session.retryListening() }) { Text("Try Again") } },
             dismissButton = { TextButton(onClick = onDismiss) { Text("OK") } },
             containerColor = p.surface,
         )

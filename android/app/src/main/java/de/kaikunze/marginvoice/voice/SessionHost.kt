@@ -301,6 +301,9 @@ class SessionHost(
     /** Listens again after the microphone was let go (the status pill). */
     fun startListening() = session.resumeListening()
 
+    /** "Try Again" after the microphone failed to start: asks the system once more. */
+    fun retryListening() = session.retryListening()
+
     /** The microphone choice or a language changed in Settings. */
     fun restartListening() = settingsChanged()
 

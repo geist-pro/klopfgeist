@@ -50,10 +50,15 @@ struct SamplesView: View {
             onOpen(sample.id)
             dismiss()
           }
+          // borderless: a plain button in a list row makes the whole row its target
+          .buttonStyle(.borderless)
         } else if progress != nil {
           Button("Stop Download", systemImage: "xmark.circle") { downloads.cancel(sample) }
             .labelStyle(.iconOnly)
             .foregroundStyle(Theme.textSecondary)
+            .buttonStyle(.borderless)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         } else {
           Button("Download") { downloads.download(sample) }
             .buttonStyle(.bordered)

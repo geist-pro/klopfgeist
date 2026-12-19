@@ -16,14 +16,17 @@ import os
 ///   switches the car to narrow-band "phone call" audio.
 ///
 /// Which of these applies is decided by `AudioPlan` (core); this only carries it out.
-@MainActor
+///
+/// Not bound to the main actor: changing the category and activating return only when the
+/// route is up (seconds with AirPods that just connected), so they are made on the audio
+/// queue (`AudioWork.offMain`). Reading the route is quick, but waits behind such a call.
 enum SystemAudioSession {
   private static let log = Logger.marginVoice("session")
 
   /// The book plays and the microphone is in use (or about to be). While the book
   /// is paused the session mixes with other apps: listening for "play" must not
-  /// stop someone's music the moment a book is opened. `takeOverPlayback()` makes
-  /// it the Now Playing app when the book starts.
+  /// stop someone's music the moment a book is opened. A plan without mixing (the book
+  /// has played) makes it the Now Playing app, see `tookOver`.
   static func configure(useHeadsetMicrophone: Bool, mixWithOthers: Bool) throws {
     let session = AVAudioSession.sharedInstance()
     // Keep playing when a closed iPad cover mutes the built-in microphone (instead of being interrupted).
@@ -41,6 +44,7 @@ enum SystemAudioSession {
       return
     }
     log.notice("configure playAndRecord mix=\(mixWithOthers) headset=\(useHeadsetMicrophone) (was \(session.category.rawValue, privacy: .public), active others=\(session.isOtherAudioPlaying))")
+    let wasMixing = session.categoryOptions.contains(.mixWithOthers)
     // high-quality Bluetooth recording only works in the default mode
     do {
       try session.setCategory(.playAndRecord, mode: .default, policy: .default, options: options)
@@ -49,6 +53,20 @@ enum SystemAudioSession {
       try session.setCategory(.playAndRecord, mode: .spokenAudio, policy: .default, options: options)
     }
     try? session.setPreferredIOBufferDuration(0.02)
+    tookOver(wasMixing: wasMixing, mixes: mixWithOthers)
+  }
+
+  /// The book started playing: the session stopped mixing, so other apps pause and the lock
+  /// screen and headset buttons belong to the book. Other apps are only interrupted when a
+  /// non-mixing session activates, so it is activated again.
+  private static func tookOver(wasMixing: Bool, mixes: Bool) {
+    guard wasMixing, !mixes else { return }
+    log.notice("take over playback")
+    do {
+      try AVAudioSession.sharedInstance().setActive(true)
+    } catch {
+      log.error("take over playback: \(error.localizedDescription)")
+    }
   }
 
   /// The book plays without a microphone (voice commands off, or no permission):
@@ -60,7 +78,9 @@ enum SystemAudioSession {
     let options: AVAudioSession.CategoryOptions = mixWithOthers ? [.mixWithOthers] : []
     guard session.category != .playback || session.categoryOptions != options else { return }
     log.notice("configure playback mix=\(mixWithOthers) (was \(session.category.rawValue, privacy: .public))")
+    let wasMixing = session.categoryOptions.contains(.mixWithOthers)
     try session.setCategory(.playback, mode: .spokenAudio, policy: .default, options: options)
+    tookOver(wasMixing: wasMixing, mixes: mixWithOthers)
   }
 
   /// Before the engine first touches the audio hardware (which activates the
@@ -68,23 +88,6 @@ enum SystemAudioSession {
   static func prepareForEngine() {
     guard AVAudioSession.sharedInstance().category == .soloAmbient else { return }
     try? configureForPlayback(mixWithOthers: true)
-  }
-
-  /// The book starts playing: stop mixing, so other apps pause and the lock
-  /// screen and headset buttons belong to the book. Other apps are interrupted
-  /// when a non-mixing session activates, so it is activated again.
-  static func takeOverPlayback() {
-    let session = AVAudioSession.sharedInstance()
-    guard session.categoryOptions.contains(.mixWithOthers) else { return }
-    var options = session.categoryOptions
-    options.remove(.mixWithOthers)
-    log.notice("take over playback")
-    do {
-      try session.setCategory(session.category, mode: session.mode, policy: .default, options: options)
-      try session.setActive(true)
-    } catch {
-      log.error("take over playback: \(error.localizedDescription)")
-    }
   }
 
   static func activate() throws {
@@ -180,12 +183,10 @@ import CoreAudio
 /// can hear the book from the built-in speakers. With AirPods or a headset it
 /// stays off: on the Mac, voice processing moves Bluetooth headphones into
 /// call-quality mode. (`AudioPlan` decides that from the route reported here.)
-@MainActor
 enum SystemAudioSession {
   static func configure(useHeadsetMicrophone: Bool, mixWithOthers: Bool) throws {}
   static func configureForPlayback(mixWithOthers: Bool) throws {}
   static func prepareForEngine() {}
-  static func takeOverPlayback() {}
   static func activate() throws {}
   static func deactivate() {}
 

@@ -399,6 +399,12 @@ public final class ReviewSession {
     // background); the plan in force then still has one, but nobody wants it back
     let n = needs
     guard plan.capture, n.recording || n.voiceCommands && !n.listeningPaused else { return }
+    // the engine is being started or changed (a new headset can take seconds): the silence is not a stall,
+    // and a rebuild would only queue another slow start behind this one
+    if snap.isBusy {
+      lastMicProgress.at = t
+      return
+    }
     if snap.micTime != lastMicProgress.mic { lastMicProgress = (snap.micTime, t) }
     let stalled = snap.isRunning && t - lastMicProgress.at > 3
     guard !snap.isRunning || stalled, t - lastRepair > 5 else { return }

@@ -15,6 +15,7 @@ struct RootView: View {
   @State private var conversionQueue: [URL] = []
   @State private var isDropTarget = false
   @Environment(BookStore.self) private var store
+  @Environment(ConversionCenter.self) private var conversions
   @Environment(SessionHost.self) private var session
   @Environment(AppSettings.self) private var settings
   @Environment(\.modelContext) private var context
@@ -64,6 +65,15 @@ struct RootView: View {
       Button("OK") {}
     } message: {
       Text(session.errorMessage ?? "")
+    }
+    // the half-made book is removed at launch: without this it would just be missing
+    .alert(
+      conversions.interrupted.count == 1 ? "A Conversion Was Interrupted" : "Conversions Were Interrupted",
+      isPresented: Binding(get: { !conversions.interrupted.isEmpty }, set: { if !$0 { conversions.interrupted = [] } })
+    ) {
+      Button("OK") {}
+    } message: {
+      Text("Klopfgeist was closed before it finished \(conversions.interrupted.map { "“\($0)”" }.joined(separator: ", ")). Convert the document again and keep the app open until it is done.")
     }
     // files dragged in from a Mac (Universal Control) or another app
     .onDrop(of: [.item], isTargeted: $isDropTarget) { BookStore.receiveDrop($0) }

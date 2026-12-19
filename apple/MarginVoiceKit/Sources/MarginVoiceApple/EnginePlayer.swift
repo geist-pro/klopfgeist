@@ -29,7 +29,18 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
   private var currentTime: Double = 0
   private let speech = AVSpeechSynthesizer()
 
+  /// The book is meant to play. The engine may not be there yet: it starts off the main
+  /// thread (see `AudioWork`), and what is asked while it is held is carried out by `settle`.
   public private(set) var isPlaying = false
+  /// The player node is not where `isPlaying` and `currentTime` say it should be.
+  private var outOfStep = false
+  /// Paused while a call was out on the audio queue: `currentTime` is from before that call.
+  private var pausedBlind = false
+  /// The engine is being started for the book or a sound.
+  private var starting = false
+  /// A book was loaded while the engine was held: its nodes are connected when it is free.
+  private var connectWaiting = false
+  private var earconWaiting: ReviewMachine.Earcon?
   public private(set) var duration: Double = 0
   public private(set) var rate: Double = 1
 
@@ -60,10 +71,23 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
     engine.connect(earconPlayer, to: engine.mainMixerNode, format: Earcons.format)
   }
 
-  func pauseForEngineChange() -> Bool {
-    let resume = isPlaying
-    if resume { pause() }
-    return resume
+  func engineWillChange() {
+    if isPlaying { currentTime = renderedTime } else if pausedBlind, let time = nodeTime { currentTime = time }
+    pausedBlind = false
+    stopNode()
+    outOfStep = true
+  }
+
+  func engineDidChange() {
+    settle(insideWork: true)
+  }
+
+  func rememberTime() {
+    if isPlaying { currentTime = renderedTime }
+  }
+
+  func engineIsFree() {
+    settle()
   }
 
   func engineWasReplaced() {
@@ -78,21 +102,14 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
     if let format = connectedFormat { connectBook(format: format, force: true) }
   }
 
-  func engineConfigurationChanged(reinstall: () -> Void) {
-    let wasPlaying = isPlaying
-    if wasPlaying { currentTime = liveTime }
-    stopPlayer()
+  func engineConfigurationChanged(reinstall: () async -> Void) async {
+    if isPlaying { currentTime = renderedTime } else if pausedBlind, let time = nodeTime { currentTime = time }
+    pausedBlind = false
+    stopNode()
     if let format = connectedFormat { connectBook(format: format, force: true) }
-    reinstall()
-    guard wasPlaying else { return }
-    guard currentTime < duration - 0.05 else { return finish() }
-    do {
-      try host.startEngine()
-      schedule(from: currentTime)
-      player.play()
-    } catch {
-      setPlaying(false)
-    }
+    // the book goes on when this work is done, with the engine started again
+    outOfStep = true
+    await reinstall()
   }
 
   private func connectBook(format: AVAudioFormat, force: Bool = false) {
@@ -114,7 +131,12 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
     file = f
     fileURL = url
     duration = Double(f.length) / f.processingFormat.sampleRate
-    connectBook(format: f.processingFormat)
+    if host.isBusy {
+      connectedFormat = f.processingFormat
+      connectWaiting = true
+    } else {
+      connectBook(format: f.processingFormat)
+    }
     currentTime = min(max(0, position), duration)
     setRate(rate)
     // what plays from here on is someone else's doing
@@ -171,57 +193,116 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
 
   /// Media time right now (interpolated from the render clock while playing).
   public var liveTime: Double {
-    guard isPlaying, let nodeTime = player.lastRenderTime, nodeTime.isSampleTimeValid,
-      let playerTime = player.playerTime(forNodeTime: nodeTime),
-      let time = PlayerClock.mediaTime(
-        segmentStart: segmentStart, sampleTime: playerTime.sampleTime, sampleRate: playerTime.sampleRate, duration: duration)
-    else { return currentTime }
+    // a call is out on the audio queue: asking the engine now could wait as long as that call
+    host.isCalling ? currentTime : renderedTime
+  }
+
+  private var renderedTime: Double {
+    guard isPlaying, !outOfStep, let time = nodeTime else { return currentTime }
     // Remember it: once the system stops the engine (a route change, a call) the
     // render clock is gone, and whoever asks then must not get the last seek position.
     currentTime = time
     return time
   }
 
+  /// Where the player node is in the book, from the render clock; nil when the engine has none.
+  private var nodeTime: Double? {
+    guard let nodeTime = player.lastRenderTime, nodeTime.isSampleTimeValid,
+      let playerTime = player.playerTime(forNodeTime: nodeTime)
+    else { return nil }
+    return PlayerClock.mediaTime(
+      segmentStart: segmentStart, sampleTime: playerTime.sampleTime, sampleRate: playerTime.sampleRate, duration: duration)
+  }
+
+  /// Play, pause and seek say what is wanted and return at once; `settle` asks the engine.
+  /// Taking over from other apps (no more mixing) follows from the plan the session applies
+  /// once the book has played.
   public func play() {
     guard file != nil, !isPlaying else { return }
-    do {
-      try host.startEngine()
-    } catch {
-      Self.log.error("start: \(error.localizedDescription)")
-      // whoever asked to play (the review machine) learns it is still paused, and the user why
-      onEvent?(.playingChanged(false))
-      onEvent?(.failed(error.localizedDescription))
-      return
-    }
-    SystemAudioSession.takeOverPlayback()
     hasPlayed = true
+    // played again before the node was stopped: it never stopped, so its clock says where the book is
+    if pausedBlind, !host.isCalling, let time = nodeTime { currentTime = time }
+    pausedBlind = false
     if currentTime >= duration - 0.25 { currentTime = 0 }
-    schedule(from: currentTime)
-    player.play()
+    outOfStep = true
     setPlaying(true)
+    settle()
   }
 
   public func pause() {
     guard isPlaying else { return }
+    // while a call is out the engine cannot be asked and the book plays on: the position is
+    // read when the node is stopped, or resuming would repeat what was heard meanwhile
+    pausedBlind = host.isCalling && !outOfStep
     currentTime = liveTime
-    stopPlayer()
+    outOfStep = true
     setPlaying(false)
+    settle()
   }
 
   public func seek(to time: Double) {
     currentTime = min(max(0, time), duration)
+    pausedBlind = false
     guard isPlaying else { return }
     guard currentTime < duration else { return finish() }
-    // the system may have stopped the engine (interruption, route change) before its notification arrived
-    do {
-      try host.startEngine()
-    } catch {
-      stopPlayer()
-      setPlaying(false)
-      return
+    outOfStep = true
+    settle()
+  }
+
+  /// Brings the player node in line with what was asked. Not while a piece of work holds
+  /// the engine (then again when it is free), unless that work itself asks (`insideWork`).
+  private func settle(insideWork: Bool = false) {
+    // a start of the player's own is queued behind the work that asks: that work has the engine now
+    guard insideWork || !host.isBusy && !starting else { return }
+    if connectWaiting, let format = connectedFormat {
+      connectWaiting = false
+      connectBook(format: format, force: true)
     }
-    schedule(from: currentTime)
-    player.play()
+    let running = host.engine.isRunning
+    if let earcon = earconWaiting, running {
+      earconWaiting = nil
+      sound(earcon)
+    }
+    if outOfStep {
+      if !isPlaying {
+        outOfStep = false
+        if pausedBlind, let time = nodeTime { currentTime = time }
+        pausedBlind = false
+        stopNode()
+      } else if currentTime >= duration - 0.05 {
+        outOfStep = false
+        finish()
+      } else if running {
+        outOfStep = false
+        schedule(from: currentTime)
+        player.play()
+      }
+    }
+    // the system may have stopped the engine (interruption, route change), or it never ran
+    if !running, !insideWork, (outOfStep && isPlaying) || earconWaiting != nil { startEngine() }
+  }
+
+  /// Starts the engine off the main thread; the book and a waiting sound follow in `settle`.
+  private func startEngine() {
+    guard !starting else { return }
+    starting = true
+    Task {
+      var failure: (any Error)?
+      do {
+        try await host.work.exclusive { try await host.startEngine() }
+      } catch {
+        failure = error
+      }
+      starting = false
+      guard let failure else { return settle() }
+      Self.log.error("start: \(failure.localizedDescription)")
+      earconWaiting = nil
+      guard isPlaying else { return settle() }
+      // whoever asked to play (the review machine) learns it is paused again, and the user why
+      outOfStep = false
+      setPlaying(false)
+      onEvent?(.failed(failure.localizedDescription))
+    }
   }
 
   public func setRate(_ newRate: Double) {
@@ -231,7 +312,12 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
 
   public func playEarcon(_ earcon: ReviewMachine.Earcon) {
     onEarcon?(earcon)
-    do { try host.startEngine() } catch { return }
+    // sounds when the engine can be asked; a newer one replaces one still waiting
+    earconWaiting = earcon
+    settle()
+  }
+
+  private func sound(_ earcon: ReviewMachine.Earcon) {
     earconPlayer.scheduleBuffer(Earcons.buffer(earcon), at: nil, options: [.interrupts])
     earconPlayer.play()
   }
@@ -253,14 +339,24 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
     onEvent?(.playingChanged(playing))
   }
 
+  /// The book's audio stops: now, or as soon as the engine can be asked.
   private func stopPlayer() {
+    generation += 1
+    guard !host.isBusy else {
+      outOfStep = true
+      return
+    }
+    player.stop()
+  }
+
+  private func stopNode() {
     generation += 1
     player.stop()
   }
 
   private func schedule(from time: Double) {
     guard let file else { return }
-    stopPlayer()
+    stopNode()
     let gen = generation
     let sampleRate = file.processingFormat.sampleRate
     let startFrame = PlayerClock.startFrame(time: time, sampleRate: sampleRate, length: file.length)
@@ -335,16 +431,15 @@ public final class EnginePlayer: BookPlayer, EnginePlayback {
     /// Every audio object is dead after a reset, and the session is back at its default category.
     private func mediaServicesWereReset() {
       Self.log.error("media services were reset: rebuilding the engine")
-      let resume = isPlaying
-      if resume {
-        currentTime = liveTime
-        stopPlayer()
-        setPlaying(false)
+      let mix = !hasPlayed
+      Task {
+        await host.work.exclusive {
+          await host.work.offMain { try? SystemAudioSession.configureForPlayback(mixWithOthers: mix) }
+          // the book, if it plays, goes on with the new engine when this work is done
+          await host.rebuild()
+        }
+        onEvent?(.mediaServicesReset)
       }
-      try? SystemAudioSession.configureForPlayback(mixWithOthers: !hasPlayed)
-      host.rebuild()
-      onEvent?(.mediaServicesReset)
-      if resume { play() }
     }
   #endif
 }

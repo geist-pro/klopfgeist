@@ -25,7 +25,9 @@ object PcmDecoder {
 
         var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-        val mono = ArrayList<Float>()
+        // a plain array that grows: a list would box every sample (five minutes are 14 million of them)
+        var mono = FloatArray(1 shl 16)
+        var count = 0
         var firstTime = -1L
         val info = MediaCodec.BufferInfo()
         var inputDone = false
@@ -61,7 +63,10 @@ object PcmDecoder {
                         for (f in 0 until frames) {
                             var sum = 0f
                             for (c in 0 until channels) sum += buffer.get()
-                            if (f >= skip) mono.add(sum / channels)
+                            if (f >= skip) {
+                                if (count == mono.size) mono = mono.copyOf(count * 2)
+                                mono[count++] = sum / channels
+                            }
                         }
                         codec.releaseOutputBuffer(out, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
@@ -73,12 +78,12 @@ object PcmDecoder {
             codec.release()
             extractor.release()
         }
-        val wanted = if (end == Double.MAX_VALUE) mono.size else minOf(mono.size, ((end - maxOf(0.0, start)) * sampleRate).toInt())
+        val wanted = if (end == Double.MAX_VALUE) count else minOf(count, ((end - maxOf(0.0, start)) * sampleRate).toInt())
         return resample(mono, wanted, sampleRate)
     }
 
     /** Linear interpolation to 16 kHz; plenty for speech recognition. */
-    private fun resample(input: List<Float>, count: Int, rate: Int): ShortArray {
+    private fun resample(input: FloatArray, count: Int, rate: Int): ShortArray {
         if (rate == RATE) return ShortArray(count) { input[it].toInt().coerceIn(-32768, 32767).toShort() }
         val outCount = (count.toLong() * RATE / rate).toInt()
         val step = rate.toDouble() / RATE

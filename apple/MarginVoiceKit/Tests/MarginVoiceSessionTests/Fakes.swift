@@ -82,6 +82,7 @@ final class FakeCapture: AudioCapture {
   var micTime = 0.0
   var silence = 0.0
   var isRunning = false
+  var isBusy = false
   private(set) var recording: URL?
   var recordedDuration = 4.0
   var recordingError: String?
@@ -114,7 +115,7 @@ final class FakeCapture: AudioCapture {
   }
 
   func snapshot() -> MicrophoneSnapshot {
-    MicrophoneSnapshot(level: 0, micTime: micTime, silence: silence, isRunning: isRunning)
+    MicrophoneSnapshot(level: 0, micTime: micTime, silence: silence, isRunning: isRunning, isBusy: isBusy)
   }
 
   func startRecording(to url: URL) throws { recording = url }

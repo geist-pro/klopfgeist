@@ -70,7 +70,8 @@ class LibrarySyncLocal(
             withContext(main) {
                 existing.update(book)
                 library.adopt(existing)
-                library.save()
+                // not saved means not received: the sync must not record it as known here
+                if (!library.save()) error("the library could not be saved")
             }
             return
         }
@@ -113,7 +114,9 @@ class LibrarySyncLocal(
             val mine = book.comments.firstOrNull { it.id.toString().equals(comment.id, ignoreCase = true) }
             if (mine != null) mine.update(comment, text) else book.comments.add(comment.toComment(text))
             library.adopt(book)
-            library.save()
+            // A comment that is only in memory is gone after a restart; recorded as known, the next
+            // sync would read that as "deleted here" and remove it from the server and the other devices.
+            if (!library.save()) error("the library could not be saved")
         }
     }
 
